@@ -1,0 +1,8 @@
+# Default Linux wheels of torch ship with CUDA support
+torch>=2.5
+torchvision>=0.20
+numpy
+pillow
+matplotlib
+# Background removal for pixel_flowers preprocessing
+rembg[cpu]

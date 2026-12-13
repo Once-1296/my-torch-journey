@@ -12,7 +12,6 @@ def remove_empty_images(dataset_dir, min_fill_ratio=0.10, dark_threshold=15):
                 file_path = os.path.join(root, file)
                 
                 # Convert image to a NumPy array of RGB values
-                # Convert image to a NumPy array of RGB values
                 img = Image.open(file_path).convert("RGB")
                 img_array = np.array(img)
                 
@@ -29,10 +28,7 @@ def remove_empty_images(dataset_dir, min_fill_ratio=0.10, dark_threshold=15):
                     
     print(f"Mission accomplished! Deleted {removed_count} empty/black images.")
 
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-PROCESSED_DIR = ROOT / "data" / "processed_v2"
-# Run the function on your processed dataset folder
-remove_empty_images(PROCESSED_DIR)
-
+if __name__ == "__main__":
+    from config import PROCESSED_DIR
+    remove_empty_images(PROCESSED_DIR)

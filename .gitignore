@@ -1,3 +1,7 @@
-*__pycache__/
-*data
+__pycache__/
+.venv/
+
+# datasets, generated images and checkpoints (too big for git)
+data/
+outputs/
 *.pth

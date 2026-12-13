@@ -4,16 +4,10 @@ import torch.optim as optim
 from torchvision import datasets, transforms
 from torchvision.utils import save_image
 import os
-from pathlib import Path
 
-# Paths
-ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data" / "processed_v3"
-PROGRESS_DIR = ROOT / "data" / "gan_progress_v3"
-CHECKPOINT_PATH = ROOT / "data" / "gan_checkpoint_3.pth"
-
-from generator_v2 import PixelArtGenerator
-from discriminator_v2 import PixelArtDiscriminator
+from config import PROCESSED_DIR as DATA_DIR, PROGRESS_DIR, CHECKPOINT_PATH, NUM_CLASSES, NOISE_DIM, IMAGE_SIZE
+from models.generator import PixelArtGenerator
+from models.discriminator import PixelArtDiscriminator
 
 # Differentiable Augmentation: Shifts the image around the canvas
 def diff_translation(x, max_shift=8):
@@ -31,7 +25,7 @@ def diff_translation(x, max_shift=8):
 def train():
     batch_size = 64
     epochs = 1500  # Increased for augmentation
-    noise_dim = 100
+    noise_dim = NOISE_DIM
     lr_gen = 0.0002
     lr_disc = 0.0001
     
@@ -40,7 +34,7 @@ def train():
     os.makedirs(PROGRESS_DIR, exist_ok=True)
     
     transform = transforms.Compose([
-        transforms.Resize((64, 64)),
+        transforms.Resize((IMAGE_SIZE, IMAGE_SIZE)),
         transforms.ToTensor(),
         transforms.Normalize([0.5, 0.5, 0.5], [0.5, 0.5, 0.5]) 
     ])
@@ -48,8 +42,8 @@ def train():
     dataset = datasets.ImageFolder(root=DATA_DIR, transform=transform)
     dataloader = torch.utils.data.DataLoader(dataset, batch_size=batch_size, shuffle=True, drop_last=True)
     
-    gen = PixelArtGenerator(noise_dim=noise_dim, num_classes=5).to(device)
-    disc = PixelArtDiscriminator(num_classes=5).to(device)
+    gen = PixelArtGenerator(noise_dim=noise_dim, num_classes=NUM_CLASSES).to(device)
+    disc = PixelArtDiscriminator(num_classes=NUM_CLASSES).to(device)
     
     opt_gen = optim.Adam(gen.parameters(), lr=lr_gen, betas=(0.5, 0.999))
     opt_disc = optim.Adam(disc.parameters(), lr=lr_disc, betas=(0.5, 0.999))
@@ -59,7 +53,7 @@ def train():
     start_epoch = 0
     if os.path.exists(CHECKPOINT_PATH):
         print(f"Found checkpoint at {CHECKPOINT_PATH}. Loading...")
-        checkpoint = torch.load(CHECKPOINT_PATH)
+        checkpoint = torch.load(CHECKPOINT_PATH, map_location=device)
         gen.load_state_dict(checkpoint['gen_state_dict'])
         disc.load_state_dict(checkpoint['disc_state_dict'])
         opt_gen.load_state_dict(checkpoint['opt_gen_state_dict'])
@@ -116,7 +110,7 @@ def train():
         if epoch % 5 == 0 or epoch == epochs - 1:
             with torch.no_grad():
                 test_noise = torch.randn(25, noise_dim).to(device)
-                test_labels = torch.tensor([i % 5 for i in range(25)]).to(device)
+                test_labels = torch.tensor([i % NUM_CLASSES for i in range(25)]).to(device)
                 test_images = gen(test_noise, test_labels)
                 test_images = (test_images + 1) / 2 
                 save_image(test_images, PROGRESS_DIR / f"epoch_{epoch}.png", nrow=5)

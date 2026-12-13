@@ -1,0 +1,71 @@
+# my-torch-journey
+
+Learning PyTorch from scratch, one module at a time, while building a real project alongside it:
+**[pixel_flowers](pixel_flowers/)**, a desktop app that generates pixel-art flowers for a chosen class
+(daisy, dandelion, rose, sunflower, tulip).
+
+The weekly modules are small, self-contained experiments. Each one from week 3 onward teaches a piece
+that the project needs, and is tried on easy data first before it touches the flowers.
+
+## Setup
+
+Tested with Python 3.12 on Arch Linux, RTX 4050 Laptop (6 GB VRAM), 32 GB RAM.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -c "import torch; print(torch.cuda.is_available())"   # should print True
+```
+
+`tkinter` comes with Python (on Arch: `pacman -S tk` if it's missing).
+
+### Data
+
+`data/` and `outputs/` are gitignored. The flower photos go in `data/raw/<class>/*.jpg`, using the
+[TensorFlow flowers dataset](https://www.tensorflow.org/datasets/catalog/tf_flowers)
+(~4.3k images, 5 classes). FashionMNIST/MNIST download automatically when a module first runs.
+
+## Layout
+
+```
+week_1/          tensors, autograd, linear models, training loop basics
+week_2/          FashionMNIST MLP + Tkinter "draw and classify" app, saving/loading weights
+week_3/          CNNs (module_1: first conv classifier)
+pixel_flowers/   the project: preprocessing, models, training, GUI (see its README)
+data/            datasets (not in git)
+outputs/         checkpoints, training progress images (not in git)
+```
+
+Each module folder follows the same pattern: `model.py` (network + training loop),
+`train_and_save.py` (trains and writes `model.pth`), `app.py` (GUI to try the model).
+
+## Roadmap
+
+✅ = done. Each module lists what the project gets out of it.
+
+**Week 1–2: foundations** ✅
+- Tensors, autograd, `nn.Module`, optimizers, `DataLoader`, saving/loading `state_dict`, Tkinter app
+
+**Week 3: CNNs and real image data**
+- ✅ module_1: Conv/Pool layers on FashionMNIST
+- module_2: custom `Dataset`, transforms and augmentation, train/val split, using the flower photos
+  → *project: proper data loading*
+- module_3: transfer learning (fine-tune a pretrained ResNet18) as a flower classifier
+  → *project: tool to throw out junk images, and to check whether a generated "rose" is a rose*
+- module_4: BatchNorm, Dropout, overfitting, plotting train/val curves
+  → *project: knowing when the training curves are lying to you*
+
+**Week 4: generating images**
+- module_1: convolutional autoencoder on FashionMNIST (`ConvTranspose2d` vs `Upsample + Conv`,
+  checkerboard artifacts) → *project: the generator's decoder half*
+- module_2: DCGAN on MNIST, the simplest GAN that works → *project: a training loop that's known to work*
+- module_3: conditional GAN on FashionMNIST (class embeddings) → *project: "generate a tulip"*
+- module_4: making GANs stable: hinge loss, spectral norm, DiffAugment, EMA generator, D/G learning rates
+  → *project: training on a small dataset*
+
+**Week 5: diffusion (fallback if the GAN won't cooperate, and worth learning anyway)**
+- module_1: DDPM with a small U-Net on MNIST
+- module_2: class-conditional diffusion with classifier-free guidance → *project: alternative generator*
+
+**Project milestones**: see [pixel_flowers/README.md](pixel_flowers/README.md#plan).
