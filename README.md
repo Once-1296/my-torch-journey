@@ -20,6 +20,13 @@ python -c "import torch; print(torch.cuda.is_available())"   # should print True
 
 `tkinter` comes with Python (on Arch: `pacman -S tk` if it's missing).
 
+**Long training runs:** KDE will suspend the laptop mid-training (it just paused a run for an hour).
+Prefix long jobs with `systemd-inhibit` to keep the machine awake while they run:
+
+```bash
+systemd-inhibit --what=sleep:idle --why="training" python train.py
+```
+
 ### Data
 
 `data/` and `outputs/` are gitignored. The flower photos go in `data/raw/<class>/*.jpg`, using the
@@ -49,11 +56,11 @@ Each module folder follows the same pattern: `model.py` (network + training loop
 
 **Week 3: CNNs and real image data**
 - ✅ module_1: Conv/Pool layers on FashionMNIST
-- module_2: custom `Dataset`, transforms and augmentation, train/val split, using the flower photos
+- ✅ module_2: custom `Dataset`, transforms and augmentation, train/val split, using the flower photos
   → *project: proper data loading*
-- module_3: transfer learning (fine-tune a pretrained ResNet18) as a flower classifier
+- ✅ module_3: transfer learning (fine-tune a pretrained ResNet18) as a flower classifier
   → *project: tool to throw out junk images, and to check whether a generated "rose" is a rose*
-- module_4: BatchNorm, Dropout, overfitting, plotting train/val curves
+- ✅ module_4: BatchNorm, Dropout, overfitting, plotting train/val curves
   → *project: knowing when the training curves are lying to you*
 
 **Week 4: generating images**
