@@ -38,7 +38,8 @@ systemd-inhibit --what=sleep:idle --why="training" python train.py
 ```
 week_1/          tensors, autograd, linear models, training loop basics
 week_2/          FashionMNIST MLP + Tkinter "draw and classify" app, saving/loading weights
-week_3/          CNNs (module_1: first conv classifier)
+week_3/          CNNs, custom Datasets, transfer learning, regularization
+week_4/          autoencoders, DCGAN, conditional GAN, GAN stabilization tricks
 pixel_flowers/   the project: preprocessing, models, training, GUI (see its README)
 data/            datasets (not in git)
 outputs/         checkpoints, training progress images (not in git)

@@ -1,66 +1,75 @@
 # pixel_flowers
 
-Pick a flower class, get a pixel-art flower. Later on: background color, palette size and pixel
-size controls.
+Pick a flower class, generate a flower, tweak the pixel-art look (grid size, palette, background), save it.
 
 ## Layout
 
 ```
-config.py              paths, class names, image size (edit here, not in the scripts)
+config.py                  paths, class names, preprocessing thresholds, image size
 preprocess/
-  clean.py             rembg background removal → black bg → center crop → 64×64 → 16-color quantize
-  filter_empty.py      delete images where the cut-out is mostly black (failed rembg)
+  detect_objects.py        COCO detector flags photos with people / furniture / vehicles → objects.csv
+  clean.py                 raw → processed: skip junk, rembg cut-out, crop to the flower, smooth 128px on black
 models/
-  generator.py         conditional DCGAN generator (noise + class embedding → 64×64 RGB)
-  discriminator.py     conditional discriminator with spectral norm
-train.py               training loop with translation augmentation, resumable checkpoint
-archive/v1/            first attempt, kept for comparison
+  generator.py             conditional generator, Upsample+Conv, 64×64 RGB
+  discriminator.py         projection discriminator with spectral norm
+gan_tricks.py              hinge loss, DiffAugment, EMA (copy of week_4/module_4)
+train.py                   v3 training loop, resumable, progress grids every 500 steps
+pixelate.py                smooth image → pixel art (grid, palette, background swap)
+sample.py                  sample sheets, smooth + pixelated
+app.py                     Tkinter GUI
+archive/v1, archive/v2     earlier attempts
 ```
 
 ## Running
 
-Run everything from inside `pixel_flowers/` so the `config` import resolves:
+From inside `pixel_flowers/`, with the venv active:
 
 ```bash
-cd pixel_flowers
-python -m preprocess.clean          # data/raw → data/processed (resumable, slow: rembg on CPU)
-python -m preprocess.filter_empty   # remove failed cut-outs
-python train.py                     # progress grids → outputs/progress, checkpoint → outputs/
+# 0. once: the cross-validated audit from week 3 (writes the junk list clean.py uses)
+(cd ../week_3/module_3 && python crossval_audit.py)
+
+# 1. data
+python -m preprocess.detect_objects   # ~9 min on GPU
+python -m preprocess.clean            # ~10 min on CPU, resumable
+
+# 2. train (resumes from outputs/pixel_flowers/gan_checkpoint.pth)
+systemd-inhibit --what=sleep:idle --why=training python train.py
+
+# 3. use it
+python sample.py                      # outputs/pixel_flowers/samples/
+python app.py
 ```
 
-## Status
+## Data pipeline (v3)
 
-The current GAN (v2) produces **a mesh of colors instead of flower shapes**. Likely causes, roughly
-from biggest to smallest:
+4,317 raw photos → **2,701 training images** (daisy 438, dandelion 724, rose 598, sunflower 437, tulip 504):
 
-1. **Dirty data.** The tf_flowers photos include people, sky, buildings, fields of many flowers, and
-   flowers that fill only a small part of the frame. When `rembg` fails it leaves fragments, or keeps
-   the person and drops the flower. `filter_empty.py` only catches the images that come out almost
-   entirely black. With ~800 images per class, a few hundred bad ones go a long way.
-2. **Pixelating before training.** Shrinking a ~300px photo to 64px with `NEAREST` creates aliasing
-   speckle, and `quantize(16)` gives every image its own palette. The network ends up chasing
-   high-frequency color noise instead of shape. It's easier to **train on smooth images** (resize with
-   `LANCZOS`/`BOX`) and **pixelate the output** in the app. That also makes palette and pixel size
-   options possible in the GUI.
-3. **No sanity check.** The training loop was never shown to work on easy data (MNIST), so a bug and a
-   hard dataset look the same.
-4. **GAN details.** A slower learning rate for the discriminator than the generator (usually it's the
-   other way around), BCE+Sigmoid rather than hinge loss, translation as the only augmentation (a
-   dataset this small also needs color/cutout), and no EMA of the generator weights. On top of that, the
-   `ConvTranspose2d` stack is prone to checkerboard patterns.
+| filter | removed |
+|---|---|
+| 2-fold classifier audit (true-label confidence < 0.5) | 353 |
+| object detector (person, chair, car, dining table...) | 167 |
+| rembg cut-out < 5% of the photo (failed, or many tiny flowers) | 981 |
+| cut-out more than 2× wider than tall (fields, rows of flowers) | 150 |
 
-## Plan
+(The first two overlap, so 485 photos were skipped before rembg.)
 
-1. **Data first.** Fine-tune a classifier (week 3 module 3) and use it, with CLIP zero-shot if needed,
-   to drop images that aren't one clear flower. Make a contact sheet of what's left and check it by eye.
-   Change `clean.py` to output smooth 64×64 images with no quantization.
-2. **Prove the loop.** Train the GAN on MNIST, then on a *single* flower class at 32×32,
-   unconditional. Move on only once shapes appear.
-3. **Stabilize** (week 4 module 4): hinge loss, DiffAugment (color + translation + cutout), D lr ≥ G lr,
-   EMA generator, `Upsample + Conv` in the generator.
-4. **Conditional, 64×64, all 5 classes.** Use the classifier from step 1 to check that generated
-   samples land in the right class.
-5. **If the GAN still collapses**, switch to a small class-conditional diffusion model (week 5). It's
-   slower to sample from but much more forgiving on small datasets, and it fits in 6 GB with AMP.
-6. **GUI** (Tkinter, as in week 2): class dropdown, seed, Generate button. Post-processing options:
-   pixel size, palette colors, and background color (easy to swap since outputs are on black).
+Images are kept **smooth**. Pixelation happens after generation, in `pixelate.py`.
+
+## Why v2 made a mesh of colors, and what v3 changed
+
+| v2 | v3 |
+|---|---|
+| raw photos with people, fields, bouquets | audit + object detector + cut-out filters |
+| centre crop of the whole photo | crop to the flower's bounding box, so it fills the frame |
+| NEAREST resize + 16-color quantize *before* training (per-image palette noise) | smooth LANCZOS images, pixelate *after* |
+| BCE + Sigmoid, D lr < G lr | hinge loss, TTUR (D 4e-4, G 1e-4) |
+| label as an extra D channel | projection discriminator + spectral norm |
+| translation-only augmentation via a Python loop | DiffAugment: color + translation + cutout, vectorized; plus real-only flips |
+| ConvTranspose generator | Upsample + Conv generator |
+| samples from the raw generator | samples from the EMA generator |
+
+## Ideas for later
+- Self-attention layer at 16×16 or 32×32 (SAGAN) for better global shape
+- Conditional BatchNorm in G instead of concatenating the label
+- 128×128 output
+- A small class-conditional diffusion model (week 5) to compare against
