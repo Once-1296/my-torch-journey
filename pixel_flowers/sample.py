@@ -21,10 +21,21 @@ def load_generator(device):
     return gen.eval(), ckpt["step"]
 
 
+def sample_noise(n, seed, device, truncation=None):
+    """Standard normal noise. With `truncation` t, every value outside [-t, t] is redrawn
+    (BigGAN's truncation trick): the generator only sees "typical" noise, where it was
+    trained the most -> fewer broken samples, less variety. None = no truncation."""
+    rng = torch.Generator(device=device).manual_seed(seed)
+    z = torch.empty(n, NOISE_DIM, device=device)
+    if truncation is None:
+        return z.normal_(generator=rng)
+    return torch.nn.init.trunc_normal_(z, a=-truncation, b=truncation, generator=rng)
+
+
 @torch.no_grad()
-def generate(gen, class_name, n, seed, device):
+def generate(gen, class_name, n, seed, device, truncation=None):
     """Returns n PIL images of the given class."""
-    z = torch.randn(n, NOISE_DIM, device=device, generator=torch.Generator(device=device).manual_seed(seed))
+    z = sample_noise(n, seed, device, truncation)
     labels = torch.full((n,), CLASSES.index(class_name), device=device)
     return [to_pil_image((img + 1) / 2) for img in gen(z, labels).clamp(-1, 1)]
 
@@ -44,17 +55,19 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--grid", type=int, default=32, help="pixel-art resolution")
     parser.add_argument("--colors", type=int, default=12)
+    parser.add_argument("--truncation", type=float, default=None, help="e.g. 0.7, lower = safer, less varied")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     gen, step = load_generator(device)
     SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
 
-    smooth = [generate(gen, c, args.n, args.seed, device) for c in args.classes]
+    smooth = [generate(gen, c, args.n, args.seed, device, args.truncation) for c in args.classes]
     pixel = [[pixelate(img, args.grid, args.colors) for img in row] for row in smooth]
-    sheet(smooth, 128).save(SAMPLES_DIR / f"smooth_step{step}.png")
-    sheet(pixel, 128).save(SAMPLES_DIR / f"pixel_step{step}.png")
-    print(f"Saved smooth_step{step}.png and pixel_step{step}.png to {SAMPLES_DIR} (rows: {', '.join(args.classes)})")
+    tag = f"step{step}" + (f"_trunc{args.truncation}" if args.truncation else "")
+    sheet(smooth, 128).save(SAMPLES_DIR / f"smooth_{tag}.png")
+    sheet(pixel, 128).save(SAMPLES_DIR / f"pixel_{tag}.png")
+    print(f"Saved smooth_{tag}.png and pixel_{tag}.png to {SAMPLES_DIR} (rows: {', '.join(args.classes)})")
 
 
 if __name__ == "__main__":

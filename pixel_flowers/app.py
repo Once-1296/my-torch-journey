@@ -8,10 +8,12 @@ from tkinter import colorchooser, filedialog, ttk
 
 import torch
 from PIL import Image, ImageTk
+from torchvision.transforms.functional import to_pil_image
 
 from config import CLASSES, CHECKPOINT_PATH
 from pixelate import pixelate
-from sample import load_generator, generate
+from quality import FlowerJudge, generate_best
+from sample import load_generator
 
 PREVIEW = 512
 
@@ -25,6 +27,7 @@ class PixelFlowersApp:
         if not CHECKPOINT_PATH.exists():
             raise SystemExit(f"No checkpoint at {CHECKPOINT_PATH}, run train.py first")
         self.gen, step = load_generator(self.device)
+        self.judge = FlowerJudge(self.device)
 
         self.flower = None    # last generated smooth image, re-pixelated when sliders move
         self.output = None    # last pixel-art image, for saving
@@ -46,6 +49,19 @@ class PixelFlowersApp:
         ttk.Button(seed_row, text="Random", command=self.random_seed).pack(side=tk.LEFT, padx=4)
 
         ttk.Button(side, text="Generate", command=self.generate).pack(fill=tk.X, pady=10)
+
+        # Quality controls: best-of-N picks the candidate the flower classifier likes most,
+        # truncation (0 = off) keeps the noise near its center (safer, less varied)
+        self.best_of_var = tk.IntVar(value=4 if self.judge.model is not None else 1)
+        self.trunc_var = tk.DoubleVar(value=0.0)
+        ttk.Label(side, text="Best of N (quality)").pack(anchor="w")
+        tk.Scale(side, variable=self.best_of_var, from_=1, to=32, orient=tk.HORIZONTAL,
+                 command=lambda _: self.generate()).pack(fill=tk.X)
+        ttk.Label(side, text="Truncation (0 = off)").pack(anchor="w")
+        tk.Scale(side, variable=self.trunc_var, from_=0.0, to=2.0, resolution=0.1, orient=tk.HORIZONTAL,
+                 command=lambda _: self.generate()).pack(fill=tk.X)
+        self.score_label = ttk.Label(side, text="", foreground="gray")
+        self.score_label.pack(anchor="w", pady=(0, 10))
 
         self.grid_var = tk.IntVar(value=32)
         self.colors_var = tk.IntVar(value=12)
@@ -73,7 +89,11 @@ class PixelFlowersApp:
         self.generate()
 
     def generate(self):
-        self.flower = generate(self.gen, self.class_var.get(), 1, self.seed_var.get(), self.device)[0]
+        truncation = self.trunc_var.get() or None
+        img, score = generate_best(self.gen, self.judge, self.class_var.get(), self.seed_var.get(), self.device,
+                                   best_of=self.best_of_var.get(), truncation=truncation)
+        self.flower = to_pil_image((img.clamp(-1, 1) + 1) / 2)
+        self.score_label.config(text="" if score is None else f"classifier score: {score:.2f}")
         self.render()
 
     def background_changed(self):

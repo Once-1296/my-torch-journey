@@ -15,7 +15,8 @@ models/
 gan_tricks.py              hinge loss, DiffAugment, EMA (copy of week_4/module_4)
 train.py                   v3 training loop, resumable, progress grids every 500 steps
 pixelate.py                smooth image → pixel art (grid, palette, background swap)
-sample.py                  sample sheets, smooth + pixelated
+sample.py                  sample sheets, smooth + pixelated (--truncation)
+quality.py                 best-of-N: rerank candidates with the week_3/module_3 flower classifier
 app.py                     Tkinter GUI
 archive/v1, archive/v2     earlier attempts
 ```
@@ -37,8 +38,23 @@ systemd-inhibit --what=sleep:idle --why=training python train.py
 
 # 3. use it
 python sample.py                      # outputs/pixel_flowers/samples/
-python app.py
+python app.py                         # best-of-N needs week_3/module_3/model.pth
 ```
+
+## Results (v3, 40k steps, ~45 min on the RTX 4050)
+
+All five classes are recognizable: daisies and sunflowers are the cleanest, dandelions come out
+as both seed heads and yellow blooms, roses and tulips vary in color. Roughly 5 in 8 raw samples
+are good. The rest are smudged blobs or fragments, and they come from the same noise vectors whatever
+the class.
+
+Two ways to get fewer bad samples, both in the app:
+- **Truncation** (`--truncation 0.7`): redraw noise values beyond ±t. In testing this made roses
+  consistent but nearly identical, and didn't fix tulips. Mixed.
+- **Best of N**: generate N, keep the one the week 3 classifier is most confident about. Ranking 64
+  samples put real-looking flowers on top and blobs at the bottom, so it works as a filter against the worst
+  samples, though the top pick is sometimes odd. The GAN's own discriminator was tried as the judge and was
+  worse: it ranked textured blobs as its most "real" daisies.
 
 ## Data pipeline (v3)
 
