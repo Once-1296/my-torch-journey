@@ -40,6 +40,7 @@ week_1/          tensors, autograd, linear models, training loop basics
 week_2/          FashionMNIST MLP + Tkinter "draw and classify" app, saving/loading weights
 week_3/          CNNs, custom Datasets, transfer learning, regularization
 week_4/          autoencoders, DCGAN, conditional GAN, GAN stabilization tricks
+week_5/          diffusion: DDPM, class conditioning, classifier-free guidance, DDIM
 pixel_flowers/   the project: preprocessing, models, training, GUI (see its README)
 data/            datasets (not in git)
 outputs/         checkpoints, training progress images (not in git)
@@ -73,7 +74,8 @@ Each module folder follows the same pattern: `model.py` (network + training loop
   → *project: training on a small dataset*
 
 **Week 5: diffusion (fallback if the GAN won't cooperate, and worth learning anyway)**
-- module_1: DDPM with a small U-Net on MNIST
-- module_2: class-conditional diffusion with classifier-free guidance → *project: alternative generator*
+- module_1: DDPM with a small U-Net on MNIST → *project: a generator whose loss you can trust*
+- module_2: class-conditional diffusion with classifier-free guidance and DDIM on FashionMNIST, compared
+  with the week 4 GANs using the same judge → *project: alternative generator, "Quality ↔ Variety" dial*
 
 **Project milestones**: see [pixel_flowers/README.md](pixel_flowers/README.md#plan).
