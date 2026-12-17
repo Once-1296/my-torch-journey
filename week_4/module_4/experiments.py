@@ -40,7 +40,8 @@ def g_loss(cfg, fake_logits):
 def d_gap(disc, x_train, y_train, x_test, y_test):
     """Mean D logit on training reals minus on unseen reals. ~0 = D generalizes."""
     disc.eval()
-    gap = disc(x_train, y_train).mean() - disc(x_test, y_test).mean()
+    idx = torch.randperm(len(x_train), device=x_train.device)[:len(x_test)]  # all 60k at once won't fit in VRAM
+    gap = disc(x_train[idx], y_train[idx]).mean() - disc(x_test, y_test).mean()
     disc.train()
     return gap.item()
 

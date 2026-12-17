@@ -65,11 +65,11 @@ Each module folder follows the same pattern: `model.py` (network + training loop
   → *project: knowing when the training curves are lying to you*
 
 **Week 4: generating images**
-- module_1: convolutional autoencoder on FashionMNIST (`ConvTranspose2d` vs `Upsample + Conv`,
+- ✅ module_1: convolutional autoencoder on FashionMNIST (`ConvTranspose2d` vs `Upsample + Conv`,
   checkerboard artifacts) → *project: the generator's decoder half*
-- module_2: DCGAN on MNIST, the simplest GAN that works → *project: a training loop that's known to work*
-- module_3: conditional GAN on FashionMNIST (class embeddings) → *project: "generate a tulip"*
-- module_4: making GANs stable: hinge loss, spectral norm, DiffAugment, EMA generator, D/G learning rates
+- ✅ module_2: DCGAN on MNIST, the simplest GAN that works → *project: a training loop that's known to work*
+- ✅ module_3: conditional GAN on FashionMNIST (class embeddings) → *project: "generate a tulip"*
+- ✅ module_4: making GANs stable: hinge loss, spectral norm, DiffAugment, EMA generator, D/G learning rates
   → *project: training on a small dataset*
 
 **Week 5: diffusion (fallback if the GAN won't cooperate, and worth learning anyway)**
