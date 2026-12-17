@@ -74,8 +74,8 @@ Each module folder follows the same pattern: `model.py` (network + training loop
   → *project: training on a small dataset*
 
 **Week 5: diffusion (fallback if the GAN won't cooperate, and worth learning anyway)**
-- module_1: DDPM with a small U-Net on MNIST → *project: a generator whose loss you can trust*
-- module_2: class-conditional diffusion with classifier-free guidance and DDIM on FashionMNIST, compared
+- ✅ module_1: DDPM with a small U-Net on MNIST → *project: a generator whose loss you can trust*
+- ✅ module_2: class-conditional diffusion with classifier-free guidance and DDIM on FashionMNIST, compared
   with the week 4 GANs using the same judge → *project: alternative generator, "Quality ↔ Variety" dial*
 
 **Project milestones**: see [pixel_flowers/README.md](pixel_flowers/README.md#plan).
