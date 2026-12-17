@@ -13,6 +13,8 @@ SAMPLES_DIR = OUTPUT_DIR / "samples"
 SNAPSHOT_DIR = OUTPUT_DIR / "snapshots"   # EMA weights every SNAPSHOT_EVERY steps, for evaluate.py
 EVAL_CSV = OUTPUT_DIR / "eval.csv"        # one row per evaluate.py run
 JUDGE_PATH = OUTPUT_DIR / "judge.pth"      # flower classifier trained on the processed images (train_judge.py)
+DIFFUSION_CHECKPOINT = OUTPUT_DIR / "diffusion_checkpoint.pth"
+DIFFUSION_PROGRESS_DIR = OUTPUT_DIR / "diffusion_progress"
 
 # Must match the folder names inside data/raw
 CLASSES = ["daisy", "dandelion", "rose", "sunflower", "tulip"]

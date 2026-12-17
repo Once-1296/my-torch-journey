@@ -12,13 +12,17 @@ preprocess/
 models/
   generator.py             conditional generator, Upsample+Conv, 64×64 RGB
   discriminator.py         projection discriminator with spectral norm
+  unet.py                  class-conditional U-Net with self-attention, for diffusion
+diffusion.py               cosine schedule, noise-prediction loss, DDIM + classifier-free guidance
+train_diffusion.py         diffusion training loop, resumable, same data/steps as train.py
+generators.py              one interface for GAN and diffusion checkpoints (used by evaluate.py)
 gan_tricks.py              hinge loss, DiffAugment, EMA (copy of week_4/module_4)
 train.py                   v3 training loop, resumable, progress grids every 500 steps
 pixelate.py                smooth image → pixel art (grid, palette, background swap)
 sample.py                  sample sheets, smooth + pixelated (--truncation)
 train_judge.py             flower classifier trained on the processed 64px images (the "judge")
 quality.py                 best-of-N: rerank candidates with the judge
-evaluate.py                accuracy / variety / Frechet distance of a checkpoint, appended to eval.csv
+evaluate.py                accuracy / variety / Frechet distance of any checkpoint, appended to eval.csv
 app.py                     Tkinter GUI
 archive/v1, archive/v2     earlier attempts
 ```
@@ -44,6 +48,42 @@ python evaluate.py                    # numbers for the checkpoint (or: python e
 python sample.py                      # outputs/pixel_flowers/samples/
 python app.py                         # best-of-N needs the judge
 ```
+
+## Final run: GAN vs diffusion (needs the PC free for ~3.5 h)
+
+Everything is resumable, so if the run stops (Ctrl+C, a reboot), the same command picks up from the last checkpoint.
+Run from inside `pixel_flowers/` with the venv active, and close other GPU programs (training uses ~2.6 GB of the 6).
+
+```bash
+# 1. Train the diffusion model: 40k steps, ~2.3 h. Same data, batch and steps as the GAN.
+#    Progress grids every 2k steps in outputs/pixel_flowers/diffusion_progress/ (row = class).
+#    Recognizable flowers should appear by ~10k. If the step_010000 grid is still colored fog, stop and check.
+systemd-inhibit --what=sleep:idle --why=training python train_diffusion.py
+
+# 2. Score it next to the GAN (~7.5 min per diffusion checkpoint, ~10 s for the GAN).
+#    Every row is appended to outputs/pixel_flowers/eval.csv.
+python evaluate.py ../outputs/pixel_flowers/diffusion_checkpoint.pth
+#    Which step was best? EMA snapshots every 5k steps (~1 h for all 8, or pick 3: 20k, 30k, 40k):
+python evaluate.py ../outputs/pixel_flowers/snapshots/diffusion_ema_step_0{2,3,4}0000.pth
+#    Guidance is diffusion's quality <-> variety knob (default 3). Sweep it on the best snapshot:
+python evaluate.py <best snapshot> --quality 1.5
+python evaluate.py <best snapshot> --quality 2
+
+# 3. (optional, ~45 min) The GAN only has its final 40k checkpoint. To compare snapshots fairly,
+#    retrain it from scratch: move gan_checkpoint.pth aside first, or train.py resumes at 40k and stops.
+mv ../outputs/pixel_flowers/gan_checkpoint.pth ../outputs/pixel_flowers/gan_checkpoint_v3.pth
+systemd-inhibit --what=sleep:idle --why=training python train.py
+python evaluate.py ../outputs/pixel_flowers/snapshots/ema_step_*.pth
+```
+
+What to compare (GAN baseline: acc 87.9%, variety 0.99, FD 52.9; real: 92.0%, 1.00, 8.9):
+- **FD** first: it's the number the GAN is weakest on.
+- **variety** at the same time: diffusion with high guidance can win accuracy by losing variety, like truncation.
+- Look at the sheets too: `python sample.py` (GAN). Diffusion sheets come with the app integration.
+
+Still to do before shipping, whichever wins: the **copying check** (nearest training image, week_5/module_2 Q5:
+2.7k images is small enough for diffusion to memorize), the app support for diffusion checkpoints (the app is
+GAN-only for now, `generators.py` is the interface it will use), then packaging.
 
 ## Results (v3, 40k steps, ~45 min on the RTX 4050)
 

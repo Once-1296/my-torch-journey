@@ -1,8 +1,9 @@
 """Put numbers on the generator, so changes can be compared without squinting at grids.
 
     python evaluate.py                              # the current checkpoint
-    python evaluate.py --truncation 0.7             # how much does truncation trade?
-    python evaluate.py outputs/pixel_flowers/snapshots/*.pth    # every snapshot, to pick the best step
+    python evaluate.py --quality 0.7                # GAN: truncation 0.7
+    python evaluate.py ../outputs/pixel_flowers/diffusion_checkpoint.pth --quality 2   # diffusion: guidance 2
+    python evaluate.py ../outputs/pixel_flowers/snapshots/*.pth    # every snapshot, to pick the best step
 
 Everything is measured with the flower judge (train_judge.py, a ResNet18 fine-tuned on the processed
 64px images; used through quality.py):
@@ -33,7 +34,7 @@ from scipy import linalg
 
 from config import CHECKPOINT_PATH, EVAL_CSV, CLASSES, NUM_CLASSES
 from quality import FlowerJudge
-from sample import load_generator, sample_noise
+from generators import load_generator_any
 from train import load_dataset
 from train_judge import judge_split
 
@@ -47,12 +48,9 @@ def embed(judge, images):
     return torch.cat(feats).double().cpu(), torch.cat(probs).cpu()
 
 
-@torch.no_grad()
-def generate_all(gen, device, seed, truncation):
+def generate_all(gen, device, seed, quality):
     labels = torch.arange(NUM_CLASSES, device=device).repeat_interleave(N_PER_CLASS)
-    z = sample_noise(len(labels), seed, device, truncation)
-    images = torch.cat([gen(zc, lc) for zc, lc in zip(z.split(CHUNK), labels.split(CHUNK))]).clamp(-1, 1)
-    return images, labels.cpu()
+    return gen.generate(labels, seed, quality), labels.cpu()
 
 
 def frechet_distance(a, b):
@@ -95,7 +93,8 @@ def print_table(title, rows):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("checkpoints", nargs="*", type=Path, default=[CHECKPOINT_PATH])
-    parser.add_argument("--truncation", type=float, default=None)
+    parser.add_argument("--quality", type=float, default=None,
+                        help="GAN: truncation (default off). Diffusion: guidance scale (default 3)")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
@@ -130,16 +129,17 @@ def main():
     with open(EVAL_CSV, "a", newline="") as f:
         writer = csv.writer(f)
         if new_file:
-            writer.writerow(["checkpoint", "step", "truncation", "n_per_class", "seed", "acc", "variety", "fd"]
+            writer.writerow(["checkpoint", "kind", "step", "quality", "n_per_class", "seed", "acc", "variety", "fd"]
                             + [f"{name}_{k}" for name in CLASSES for k in ("acc", "variety", "fd")])
         for path in args.checkpoints:
             start = time.time()
-            gen, step = load_generator(device, path)
-            images, labels = generate_all(gen, device, args.seed, args.truncation)
+            gen = load_generator_any(path, device)
+            step, quality = gen.step, args.quality if args.quality is not None else gen.default_quality
+            images, labels = generate_all(gen, device, args.seed, quality)
             feats, probs = embed(judge, images)
             rows = measure(feats, probs, labels, real_feats, real_labels, real_spread)
-            print_table(f"{path.name}, step {step}, truncation {args.truncation} ({time.time() - start:.0f}s)", rows)
-            writer.writerow([path.name, step, args.truncation, N_PER_CLASS, args.seed]
+            print_table(f"{path.name} ({gen.kind}), step {step}, quality {quality} ({time.time() - start:.0f}s)", rows)
+            writer.writerow([path.name, gen.kind, step, quality, N_PER_CLASS, args.seed]
                             + [f"{rows['all'][k]:.3f}" for k in ("acc", "variety", "fd")]
                             + [f"{rows[n][k]:.3f}" for n in CLASSES for k in ("acc", "variety", "fd")])
     print(f"\nAppended to {EVAL_CSV}")
