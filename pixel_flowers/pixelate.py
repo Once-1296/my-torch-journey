@@ -1,19 +1,24 @@
 """Turn a smooth generated flower into pixel art. Pure post-processing, no learning involved.
 
 1. replace the (near-)black background with any color, using a mask from brightness
+   (dark areas enclosed by the flower are kept)
 2. shrink to `grid` x `grid` pixels with BOX filtering (each new pixel = average of its block)
 3. reduce to `colors` colors (median cut palette)
 4. scale back up with NEAREST so every pixel becomes a crisp square
 """
 import numpy as np
 from PIL import Image
+from scipy.ndimage import binary_fill_holes
 
 BACKGROUND_THRESHOLD = 24  # pixels darker than this (max of R,G,B) count as background
 
 
 def background_mask(img):
-    """True where the image is background (the GAN draws flowers on black)."""
-    return np.asarray(img.convert("RGB")).max(axis=2) < BACKGROUND_THRESHOLD
+    """True where the image is background (the GAN draws flowers on black).
+    Only dark regions connected to the border count: a sunflower's dark center is enclosed by
+    petals, so it's a hole in the flower, not background."""
+    dark = np.asarray(img.convert("RGB")).max(axis=2) < BACKGROUND_THRESHOLD
+    return ~binary_fill_holes(~dark)
 
 
 def pixelate(img, grid=32, colors=16, background=(0, 0, 0), scale=8):

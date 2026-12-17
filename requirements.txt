@@ -3,6 +3,7 @@ torch>=2.5
 torchvision>=0.20
 numpy
 pillow
+scipy
 matplotlib
 # Background removal for pixel_flowers preprocessing
 rembg[cpu]
