@@ -12,7 +12,7 @@ from PIL import Image
 from torchvision.transforms.functional import pil_to_tensor
 from torchvision.utils import save_image
 
-from config import (PROCESSED_DIR, PROGRESS_DIR, CHECKPOINT_PATH, CLASSES, NUM_CLASSES, NOISE_DIM, IMAGE_SIZE)
+from config import (PROCESSED_DIR, PROGRESS_DIR, CHECKPOINT_PATH, SNAPSHOT_DIR, CLASSES, NUM_CLASSES, NOISE_DIM, IMAGE_SIZE)
 from gan_tricks import hinge_d_loss, hinge_g_loss, diff_augment, EMA
 from models.generator import FlowerGenerator
 from models.discriminator import FlowerDiscriminator
@@ -23,6 +23,7 @@ LR_D, LR_G = 4e-4, 1e-4   # TTUR: D learns faster than G
 BETAS = (0.0, 0.9)
 SAMPLE_EVERY = 500
 SAVE_EVERY = 2000
+SNAPSHOT_EVERY = 5000   # keep EMA weights (~13MB) from along the way: the last step isn't always the best
 
 
 def load_dataset(device):
@@ -47,6 +48,7 @@ def random_flip(x):
 def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
+    SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
     x, y = load_dataset(device)
     print(f"Loaded {len(x)} images: " + ", ".join(f"{c} {(y == i).sum().item()}" for i, c in enumerate(CLASSES)))
 
@@ -101,6 +103,9 @@ def main():
         if step % SAMPLE_EVERY == 0:
             with torch.no_grad():
                 save_image((ema.model(fixed_z, fixed_labels) + 1) / 2, PROGRESS_DIR / f"step_{step:06d}.png", nrow=8)
+
+        if step % SNAPSHOT_EVERY == 0:
+            torch.save(dict(step=step, ema=ema.model.state_dict()), SNAPSHOT_DIR / f"ema_step_{step:06d}.pth")
 
         if step % SAVE_EVERY == 0 or step == STEPS:
             torch.save(dict(step=step, gen=gen.state_dict(), disc=disc.state_dict(), ema=ema.model.state_dict(),

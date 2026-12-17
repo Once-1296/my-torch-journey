@@ -10,6 +10,9 @@ OUTPUT_DIR = REPO_ROOT / "outputs" / "pixel_flowers"
 PROGRESS_DIR = OUTPUT_DIR / "progress"
 CHECKPOINT_PATH = OUTPUT_DIR / "gan_checkpoint.pth"
 SAMPLES_DIR = OUTPUT_DIR / "samples"
+SNAPSHOT_DIR = OUTPUT_DIR / "snapshots"   # EMA weights every SNAPSHOT_EVERY steps, for evaluate.py
+EVAL_CSV = OUTPUT_DIR / "eval.csv"        # one row per evaluate.py run
+JUDGE_PATH = OUTPUT_DIR / "judge.pth"      # flower classifier trained on the processed images (train_judge.py)
 
 # Must match the folder names inside data/raw
 CLASSES = ["daisy", "dandelion", "rose", "sunflower", "tulip"]

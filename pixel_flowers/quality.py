@@ -1,42 +1,57 @@
-"""Pick the best of N generated flowers, judged by the week_3/module_3 ResNet18 classifier.
+"""Pick the best of N generated flowers, judged by a ResNet18 flower classifier (train_judge.py).
 
 Generate N candidates, score each by the classifier's confidence that it shows the requested
 class, keep the highest. Tested against using the GAN's own discriminator as the judge: D
-ranked textured yellow blobs as its most "real" daisies, the classifier ranked actual daisies
-first and the blobs last. The absolute confidences are low (the classifier was trained on
-full photos, not 64px flowers on black), but the ranking is what matters.
+ranked textured yellow blobs as its most "real" daisies. The judge is trained on the same 64px
+cut-outs the GAN learns from; the week_3 classifier (full photos) called almost all of them tulips.
 """
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torchvision.models import resnet18
 
-from config import REPO_ROOT, CLASSES, NUM_CLASSES
+from config import JUDGE_PATH, CLASSES, NUM_CLASSES
 from sample import sample_noise
 
-CLASSIFIER_FILE = REPO_ROOT / "week_3" / "module_3" / "model.pth"
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
 
 
 class FlowerJudge:
-    def __init__(self, device):
+    def __init__(self, device, model=None):
+        """model=None: load the trained judge (or disable best-of-N if there isn't one).
+        train_judge.py passes in the model it's training, to share the preprocessing below."""
         self.device = device
-        self.model = None
-        if CLASSIFIER_FILE.exists():
+        self.model = model
+        if model is None and JUDGE_PATH.exists():
             model = resnet18()
             model.fc = nn.Linear(model.fc.in_features, NUM_CLASSES)
-            model.load_state_dict(torch.load(CLASSIFIER_FILE, map_location=device))
+            model.load_state_dict(torch.load(JUDGE_PATH, map_location=device))
             self.model = model.to(device).eval()
-        else:
-            print(f"No classifier at {CLASSIFIER_FILE} (run week_3/module_3/train_and_save.py), best-of-N disabled")
+        elif model is None:
+            print(f"No judge at {JUDGE_PATH} (run train_judge.py), best-of-N disabled")
+
+    def features(self, images):
+        """images in [-1, 1], [N, 3, 64, 64] -> 512-dim features before the last layer.
+        64px is upscaled to the 224px ResNet expects, then ImageNet-normalized."""
+        x = F.interpolate((images + 1) / 2, size=224, mode="bilinear", align_corners=False)
+        x = (x - MEAN.to(x.device)) / STD.to(x.device)
+        m = self.model
+        x = m.maxpool(m.relu(m.bn1(m.conv1(x))))
+        return m.avgpool(m.layer4(m.layer3(m.layer2(m.layer1(x))))).flatten(1)
+
+    def logits(self, images):
+        return self.model.fc(self.features(images))
+
+    @torch.no_grad()
+    def features_and_probs(self, images):
+        feats = self.features(images)
+        return feats, F.softmax(self.model.fc(feats), dim=1)
 
     @torch.no_grad()
     def scores(self, images, label):
         """images: generator output in [-1, 1], [N, 3, 64, 64] -> confidence for `label`, [N]"""
-        x = F.interpolate((images + 1) / 2, size=224, mode="bilinear", align_corners=False)
-        x = (x - MEAN.to(x.device)) / STD.to(x.device)
-        return F.softmax(self.model(x), dim=1)[:, label]
+        return self.features_and_probs(images)[1][:, label]
 
 
 @torch.no_grad()

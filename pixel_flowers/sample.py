@@ -14,9 +14,10 @@ from models.generator import FlowerGenerator
 from pixelate import pixelate
 
 
-def load_generator(device):
+def load_generator(device, path=CHECKPOINT_PATH):
+    """Works with the full training checkpoint and with train.py's EMA-only snapshots."""
     gen = FlowerGenerator(NOISE_DIM, NUM_CLASSES).to(device)
-    ckpt = torch.load(CHECKPOINT_PATH, map_location=device)
+    ckpt = torch.load(path, map_location=device)
     gen.load_state_dict(ckpt["ema"])  # the EMA weights give the best samples
     return gen.eval(), ckpt["step"]
 

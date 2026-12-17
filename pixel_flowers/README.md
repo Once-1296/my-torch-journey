@@ -16,7 +16,9 @@ gan_tricks.py              hinge loss, DiffAugment, EMA (copy of week_4/module_4
 train.py                   v3 training loop, resumable, progress grids every 500 steps
 pixelate.py                smooth image → pixel art (grid, palette, background swap)
 sample.py                  sample sheets, smooth + pixelated (--truncation)
-quality.py                 best-of-N: rerank candidates with the week_3/module_3 flower classifier
+train_judge.py             flower classifier trained on the processed 64px images (the "judge")
+quality.py                 best-of-N: rerank candidates with the judge
+evaluate.py                accuracy / variety / Frechet distance of a checkpoint, appended to eval.csv
 app.py                     Tkinter GUI
 archive/v1, archive/v2     earlier attempts
 ```
@@ -37,8 +39,10 @@ python -m preprocess.clean            # ~10 min on CPU, resumable
 systemd-inhibit --what=sleep:idle --why=training python train.py
 
 # 3. use it
+python train_judge.py                 # ~1 min, the classifier evaluate.py and best-of-N use
+python evaluate.py                    # numbers for the checkpoint (or: python evaluate.py <snapshots...>)
 python sample.py                      # outputs/pixel_flowers/samples/
-python app.py                         # best-of-N needs week_3/module_3/model.pth
+python app.py                         # best-of-N needs the judge
 ```
 
 ## Results (v3, 40k steps, ~45 min on the RTX 4050)
@@ -55,6 +59,22 @@ Two ways to get fewer bad samples, both in the app:
   samples put real-looking flowers on top and blobs at the bottom, so it works as a filter against the worst
   samples, though the top pick is sometimes odd. The GAN's own discriminator was tried as the judge and was
   worse: it ranked textured blobs as its most "real" daisies.
+
+### Measured (`evaluate.py`, 500 samples per class)
+
+| | judge accuracy | variety | FD (lower = better) |
+|---|---|---|---|
+| real images (ceiling / noise floor) | 92.0% | 1.00 | 8.9 |
+| v3, 40k steps | 87.9% | 0.99 | 52.9 |
+| v3, 40k steps, truncation 0.7 | 96.2% | 0.68 | 77.5 |
+
+- The GAN is nearly as recognizable as the real images and keeps their variety. FD is the number to
+  bring down. Daisies are the weakest class (75% accuracy, highest FD).
+- Truncation buys 8 points of accuracy for a third of the variety, and FD says it's worse overall:
+  the numbers behind "mixed" above.
+- Real accuracy is measured on the 20% the judge never trained on. Real FD compares two random halves.
+- The best-of-N tests above used the week 3 classifier. On these 64px cut-outs it gets **31%** (it calls
+  nearly everything a tulip; it was trained on full photos), which is why `train_judge.py` exists.
 
 ## Data pipeline (v3)
 
@@ -85,6 +105,10 @@ Images are kept **smooth**. Pixelation happens after generation, in `pixelate.py
 | samples from the raw generator | samples from the EMA generator |
 
 ## Ideas for later
+Measure each one with `evaluate.py` against the v3 row above (`train.py` now keeps EMA snapshots every
+5k steps, so you can also check whether 40k was the best step).
+- Conditional BatchNorm in G instead of concatenating the label. The bad noise vectors are bad for every
+  class because the label only enters once, at the input (week 5's U-Net adds it in every block)
 - Self-attention layer at 16×16 or 32×32 (SAGAN) for better global shape
 - Conditional BatchNorm in G instead of concatenating the label
 - 128×128 output
