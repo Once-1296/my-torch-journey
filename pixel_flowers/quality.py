@@ -1,7 +1,13 @@
-"""Pick the best of N generated flowers, judged by a ResNet18 flower classifier (train_judge.py).
+"""Pick the best of N generated flowers (scenes.generate_heads), judged by a ResNet18 flower classifier (train_judge.py).
 
-Generate N candidates, score each by the classifier's confidence that it shows the requested
-class, keep the highest. Tested against using the GAN's own discriminator as the judge: D
+Generate N candidates and keep the one with the highest `quality_scores`:
+- log-probability of the requested class (is it the right flower?), plus
+- realism: mean cosine similarity of its judge features to the 5 nearest real training images of
+  that class (does it look like an actual photo?). The classifier alone isn't enough: it's
+  99.9% sure a yellow blob is a daisy, because a classifier only answers "which class", and its
+  probabilities saturate at 1.00 so most candidates tie. Real features are cached in REAL_FEATURES.
+
+Tested against using the GAN's own discriminator as the judge: D
 ranked textured yellow blobs as its most "real" daisies. The judge is trained on the same 64px
 cut-outs the GAN learns from; the week_3 classifier (full photos) called almost all of them tulips.
 """
@@ -10,11 +16,12 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torchvision.models import resnet18
 
-from config import JUDGE_PATH, CLASSES, NUM_CLASSES
-from sample import sample_noise
+from config import JUDGE_PATH, NUM_CLASSES, OUTPUT_DIR
 
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
+REAL_FEATURES = OUTPUT_DIR / "judge_real_features.pt"  # judge features of the training images
+NEAREST = 5
 
 
 class FlowerJudge:
@@ -49,19 +56,28 @@ class FlowerJudge:
         return feats, F.softmax(self.model.fc(feats), dim=1)
 
     @torch.no_grad()
-    def scores(self, images, label):
-        """images: generator output in [-1, 1], [N, 3, 64, 64] -> confidence for `label`, [N]"""
-        return self.features_and_probs(images)[1][:, label]
+    def real_features(self):
+        """Unit-length judge features of every training image + their labels, computed once and cached
+        (rebuilt if the judge is retrained)."""
+        if getattr(self, "_real", None) is None:
+            if REAL_FEATURES.exists() and REAL_FEATURES.stat().st_mtime > JUDGE_PATH.stat().st_mtime:
+                cache = torch.load(REAL_FEATURES, map_location=self.device)
+            else:
+                from train import load_dataset  # needs data/processed; only on the first run
+                x, y = load_dataset(self.device)
+                feats = torch.cat([self.features(chunk) for chunk in x.split(200)])
+                cache = dict(feats=F.normalize(feats, dim=1).half(), labels=y)
+                torch.save(cache, REAL_FEATURES)
+            self._real = cache["feats"].float(), cache["labels"]
+        return self._real
 
+    @torch.no_grad()
+    def quality_scores(self, images, labels):
+        """images [N, 3, 64, 64] in [-1, 1], labels [N] -> [N], higher = better (see the module docstring)."""
+        feats = self.features(images)
+        logp = torch.log_softmax(self.model.fc(feats), dim=1).gather(1, labels[:, None])[:, 0]
+        real, real_labels = self.real_features()
+        sims = F.normalize(feats, dim=1) @ real.T                       # [N, n_real]
+        sims = sims.masked_fill(real_labels[None] != labels[:, None], -1)  # same class only
+        return logp + sims.topk(NEAREST, dim=1).values.mean(1)
 
-@torch.no_grad()
-def generate_best(gen, judge, class_name, seed, device, best_of=1, truncation=None):
-    """Returns (image tensor [3, 64, 64] in [-1, 1], score or None)."""
-    label = CLASSES.index(class_name)
-    n = best_of if judge.model is not None else 1
-    images = gen(sample_noise(n, seed, device, truncation), torch.full((n,), label, device=device))
-    if n == 1:
-        return images[0], None
-    scores = judge.scores(images, label)
-    best = scores.argmax()
-    return images[best], scores[best].item()

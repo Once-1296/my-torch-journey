@@ -1,6 +1,7 @@
 # pixel_flowers
 
-Pick a flower class, generate a flower, tweak the pixel-art look (grid size, palette, background), save it.
+Generate a pixel-art flower, bouquet or field of flowers: pick the flower types, tweak the look (grid, palette,
+outline, sharpness), put it on a scenery background (meadow, forest, beach, mountains, village), save it.
 
 ## Layout
 
@@ -18,12 +19,15 @@ train_diffusion.py         diffusion training loop, resumable, same data/steps a
 generators.py              one interface for GAN and diffusion checkpoints (used by evaluate.py)
 gan_tricks.py              hinge loss, DiffAugment, EMA (copy of week_4/module_4)
 train.py                   v3 training loop, resumable, progress grids every 500 steps
-pixelate.py                smooth image → pixel art (grid, palette, background swap)
+pixelate.py                smooth flower → pixel sprite (mask, sharpen, shrink, palette, outline)
+scenes.py                  single / bouquet / field: generate N heads, lay them out with stems, leaves, wrap, grass
+backgrounds.py             solid or picture backgrounds, pixelated to the scene size
 sample.py                  sample sheets, smooth + pixelated (--truncation)
 train_judge.py             flower classifier trained on the processed 64px images (the "judge")
-quality.py                 best-of-N: rerank candidates with the judge
+quality.py                 best-of-N: rank candidates by judge confidence + similarity to real flowers
 evaluate.py                accuracy / variety / Frechet distance of any checkpoint, appended to eval.csv
-app.py                     Tkinter GUI
+app.py                     Tkinter GUI (sv-ttk theme), generation in a worker thread
+assets/                    CC0 background art, CREDITS.md, build_backgrounds.py (re-downloads and flattens it)
 archive/v1, archive/v2     earlier attempts
 ```
 
@@ -46,8 +50,33 @@ systemd-inhibit --what=sleep:idle --why=training python train.py
 python train_judge.py                 # ~1 min, the classifier evaluate.py and best-of-N use
 python evaluate.py                    # numbers for the checkpoint (or: python evaluate.py <snapshots...>)
 python sample.py                      # outputs/pixel_flowers/samples/
-python app.py                         # best-of-N needs the judge
+python app.py                         # best-of-N needs the judge; first run caches its real-image features (~4 s)
 ```
+
+## The app
+
+`python app.py`. Space = random seed, ←/→ = previous/next seed, Ctrl+S = save (×4 to ×16, nearest-neighbour).
+
+- **Scene**: single flower (pixel grid 16–64), bouquet (7 heads in a paper cone, 64×64) or field
+  (36 heads in perspective, 96×64). Tick several flower types to mix them.
+- **Style**: colors per flower, sharpness (unsharp mask before shrinking), 1-px selective outline (a darkened
+  copy of the color next to it). Style changes re-compose the flowers already generated, so they're instant;
+  only scene / flowers / seed / quality run the GAN (~0.2 s on the GPU, ~2 s for a field on CPU).
+- **Background**: transparent, black, white, any color, or a picture from `assets/backgrounds/`
+  (pixelated to the scene size with a 24-color palette so it matches the flowers). Any PNG dropped there shows up.
+
+The model only knows whole flower heads (it was trained on cut-outs), so bouquets and fields are assembled:
+stems, leaves, wrap and grass are drawn as pixel shapes (`scenes.py`).
+
+Same seed → same picture on the same device. CPU and GPU draw different noise, so a seed gives a different
+flower on each.
+
+### Best-of-N picks
+The judge alone picked badly: it's 99.9% sure a yellow blob is a daisy (a classifier only answers "which class",
+and its probabilities saturate, so most candidates tie at 1.00 and argmax takes the first). The score is now
+log-probability of the class + mean cosine similarity to the 5 nearest real training images of that class, in
+the judge's feature space. Over 16 seeds × 5 classes at best-of-4, it changed 24 of 80 picks, nearly all from a
+blob or fragment to a clean flower. When all 4 candidates are bad, so is the pick: raise N.
 
 ## Final run: GAN vs diffusion (needs the PC free for ~3.5 h)
 
@@ -74,6 +103,7 @@ python evaluate.py <best snapshot> --quality 7
 mv ../outputs/pixel_flowers/gan_checkpoint.pth ../outputs/pixel_flowers/gan_checkpoint_v3.pth
 systemd-inhibit --what=sleep:idle --why=training python train.py
 python evaluate.py ../outputs/pixel_flowers/snapshots/ema_step_*.pth
+#    Afterwards, put v3 back: the app loads gan_checkpoint.pth (done: the retrain is gan_checkpoint_retrain.pth)
 ```
 
 What to compare (GAN baseline: acc 87.9%, variety 0.99, FD 52.9; real: 92.0%, 1.00, 8.9):
@@ -125,7 +155,7 @@ Two ways to get fewer bad samples, both in the app:
   consistent but nearly identical, and didn't fix tulips. Mixed.
 - **Best of N**: generate N, keep the one the week 3 classifier is most confident about. Ranking 64
   samples put real-looking flowers on top and blobs at the bottom, so it works as a filter against the worst
-  samples, though the top pick is sometimes odd. The GAN's own discriminator was tried as the judge and was
+  samples, though the top pick is sometimes odd (fixed later, see "Best-of-N picks" above). The GAN's own discriminator was tried as the judge and was
   worse: it ranked textured blobs as its most "real" daisies.
 
 ### Measured (`evaluate.py`, 500 samples per class)

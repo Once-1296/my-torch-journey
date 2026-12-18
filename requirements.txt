@@ -7,3 +7,7 @@ scipy
 matplotlib
 # Background removal for pixel_flowers preprocessing
 rembg[cpu]
+# Image processing for pixel_flowers (mask, sharpen, outline, scenes)
+opencv-python-headless
+# Desktop app theme (MIT)
+sv-ttk
