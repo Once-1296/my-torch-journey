@@ -12,6 +12,7 @@ import random
 import threading
 import time
 import tkinter as tk
+from pathlib import Path
 from tkinter import colorchooser, filedialog, ttk
 
 import sv_ttk
@@ -296,6 +297,9 @@ class PixelFlowersApp:
 
 
 if __name__ == "__main__":
-    root = tk.Tk()
+    root = tk.Tk(className="pixel-flowers")  # window class, matched by the desktop entry's StartupWMClass
+    icon = Path(__file__).resolve().parent / "assets" / "icon.png"
+    if icon.exists():
+        root.iconphoto(True, tk.PhotoImage(file=icon))
     PixelFlowersApp(root)
     root.mainloop()

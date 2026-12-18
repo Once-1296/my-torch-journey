@@ -55,7 +55,8 @@ python app.py                         # best-of-N needs the judge; first run cac
 
 ## The app
 
-`python app.py`. Space = random seed, ←/→ = previous/next seed, Ctrl+S = save (×4 to ×16, nearest-neighbour).
+`python app.py`, or `./launch.sh` (uses the repo's venv from any folder; a desktop entry can point at it, with
+`assets/icon.png` as its icon). Space = random seed, ←/→ = previous/next seed, Ctrl+S = save (×4 to ×16, nearest-neighbour).
 
 - **Scene**: single flower (pixel grid 16–64), bouquet (7 heads in a paper cone, 64×64) or field
   (36 heads in perspective, 96×64). Tick several flower types to mix them.
