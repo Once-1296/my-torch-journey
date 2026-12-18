@@ -2,7 +2,7 @@
 
     python evaluate.py                              # the current checkpoint
     python evaluate.py --quality 0.7                # GAN: truncation 0.7
-    python evaluate.py ../outputs/pixel_flowers/diffusion_checkpoint.pth --quality 2   # diffusion: guidance 2
+    python evaluate.py ../outputs/pixel_flowers/diffusion_checkpoint.pth --quality 7   # diffusion: guidance 7
     python evaluate.py ../outputs/pixel_flowers/snapshots/*.pth    # every snapshot, to pick the best step
 
 Everything is measured with the flower judge (train_judge.py, a ResNet18 fine-tuned on the processed
@@ -94,7 +94,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("checkpoints", nargs="*", type=Path, default=[CHECKPOINT_PATH])
     parser.add_argument("--quality", type=float, default=None,
-                        help="GAN: truncation (default off). Diffusion: guidance scale (default 3)")
+                        help="GAN: truncation (default off). Diffusion: guidance scale (default 5)")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 

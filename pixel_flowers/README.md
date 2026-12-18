@@ -65,9 +65,9 @@ systemd-inhibit --what=sleep:idle --why=training python train_diffusion.py
 python evaluate.py ../outputs/pixel_flowers/diffusion_checkpoint.pth
 #    Which step was best? EMA snapshots every 5k steps (~1 h for all 8, or pick 3: 20k, 30k, 40k):
 python evaluate.py ../outputs/pixel_flowers/snapshots/diffusion_ema_step_0{2,3,4}0000.pth
-#    Guidance is diffusion's quality <-> variety knob (default 3). Sweep it on the best snapshot:
-python evaluate.py <best snapshot> --quality 1.5
-python evaluate.py <best snapshot> --quality 2
+#    Guidance is diffusion's quality <-> variety knob (default 5). Sweep it on the best snapshot:
+python evaluate.py <best snapshot> --quality 3
+python evaluate.py <best snapshot> --quality 7
 
 # 3. (optional, ~45 min) The GAN only has its final 40k checkpoint. To compare snapshots fairly,
 #    retrain it from scratch: move gan_checkpoint.pth aside first, or train.py resumes at 40k and stops.
@@ -81,9 +81,37 @@ What to compare (GAN baseline: acc 87.9%, variety 0.99, FD 52.9; real: 92.0%, 1.
 - **variety** at the same time: diffusion with high guidance can win accuracy by losing variety, like truncation.
 - Look at the sheets too: `python sample.py` (GAN). Diffusion sheets come with the app integration.
 
-Still to do before shipping, whichever wins: the **copying check** (nearest training image, week_5/module_2 Q5:
-2.7k images is small enough for diffusion to memorize), the app support for diffusion checkpoints (the app is
-GAN-only for now, `generators.py` is the interface it will use), then packaging.
+### Result: the GAN wins
+
+Same data, batch and steps (40k), 500 samples per class, judge from `train_judge.py`:
+
+| | judge accuracy | variety | FD (lower = better) |
+|---|---|---|---|
+| real images | 92.0% | 1.00 | 8.9 |
+| **GAN v3, 40k** | 87.9% | 0.99 | **52.9** |
+| GAN v3, truncation 0.7 | 96.2% | 0.68 | 77.5 |
+| diffusion 30k, guidance 3 | 75.2% | 1.05 | 126.2 |
+| **diffusion 30k, guidance 5** | 90.8% | 0.97 | **111.9** |
+| diffusion 30k, guidance 7 | 95.0% | 0.90 | 129.3 |
+| diffusion 40k, guidance 5 | 87.8% | 0.99 | 114.7 |
+
+- Diffusion matches the GAN on accuracy and variety, but its FD is about twice as high: the judge recognizes
+  its flowers, but they sit further from the real images overall.
+- Guidance past 5 behaves like the GAN's truncation: accuracy up, variety down, FD worse.
+- 30k beats 40k at every guidance, so diffusion starts to overfit the 2.7k images by 40k.
+- Per class, diffusion is better at daisies (FD 103 vs 110, 82 at guidance 7) and far worse at sunflowers
+  (243 vs 73).
+- The GAN retrain from scratch scored 86.4% / FD 65.4 at 40k (best snapshot 25k: 90.9% / 52.1), so gaps of
+  ~2 points of accuracy or ~10 FD between runs are noise.
+
+The first evaluation used a plain `clamp(-1, 1)` on x0 in the sampler and scored 59% / FD 152: neon green,
+yellow and magenta flowers, with the color set by the noise rather than the class. At the first DDIM step
+1/sqrt(alpha_bar) ≈ 316, so small eps errors pushed each channel to ±1. `diffusion.py` now uses dynamic
+thresholding (Imagen), which scales each image down instead of clipping each pixel. The model didn't change.
+
+Still to do before shipping the GAN: packaging. Diffusion is worth another try with a bigger U-Net or at
+128 px; if it comes back, it needs the **copying check** (nearest training image, week_5/module_2 Q5) and
+app support (`generators.py` is the interface the app would use).
 
 ## Results (v3, 40k steps, ~45 min on the RTX 4050)
 
@@ -152,4 +180,3 @@ Measure each one with `evaluate.py` against the v3 row above (`train.py` now kee
 - Self-attention layer at 16×16 or 32×32 (SAGAN) for better global shape
 - Conditional BatchNorm in G instead of concatenating the label
 - 128×128 output
-- A small class-conditional diffusion model (week 5) to compare against

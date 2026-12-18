@@ -39,7 +39,7 @@ class GANFlowers:
 
 class DiffusionFlowers:
     kind = "diffusion"
-    default_quality = 3.0
+    default_quality = 5.0
 
     def __init__(self, ckpt, device, steps=50):
         self.device = device
