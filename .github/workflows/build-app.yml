@@ -1,0 +1,80 @@
+# Builds the standalone Pixel Flowers app on Linux, Windows and (best effort) macOS, and runs each
+# build's --selftest (every scene + a wind GIF, no window), so a build is only published if it runs.
+#
+# The ONNX weights aren't in git: they come from the release named by `weights_release`
+# (pixel-flowers-weights.zip, made with `python build_app.py --pack-weights`).
+#
+#   Actions tab -> Build app -> Run workflow        build + upload the zips as workflow artifacts
+#   git tag v1.0 && git push origin v1.0            same, then attach the zips to the v1.0 release
+name: Build app
+
+on:
+  workflow_dispatch:
+    inputs:
+      weights_release:
+        description: Release tag that holds pixel-flowers-weights.zip
+        default: weights-v4
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write  # attach the zips to the release
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-22.04: an older glibc, so the Linux build runs on more distros.
+        # macos-14 (Apple Silicon): best effort, unsigned; a failure there doesn't fail the workflow
+        os: [ubuntu-22.04, windows-latest, macos-14]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-14' }}
+    defaults:
+      run:
+        working-directory: pixel_flowers
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the app's requirements (no torch)
+        run: python -m pip install -r requirements-build.txt
+
+      - name: Download the model weights
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.weights_release || 'weights-v4' }}" --pattern pixel-flowers-weights.zip --dir .
+          python -c "import zipfile; zipfile.ZipFile('pixel-flowers-weights.zip').extractall('.')"
+
+      - name: Build and selftest
+        if: runner.os != 'Linux'
+        run: python build_app.py
+
+      - name: Build and selftest (Linux, on a virtual display so the window test runs too)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb
+          xvfb-run -a python build_app.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PixelFlowers-${{ runner.os }}
+          path: |
+            pixel_flowers/dist/PixelFlowers-*.zip
+            pixel_flowers/dist/PixelFlowers-*.tar.gz
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # both OS jobs get here; whichever is second finds the release already there
+          gh release create "${{ github.ref_name }}" --title "${{ github.ref_name }}" --notes "Pixel Flowers ${{ github.ref_name }}" || true
+          shopt -s nullglob  # each OS has either a .zip or a .tar.gz
+          gh release upload "${{ github.ref_name }}" dist/PixelFlowers-*.zip dist/PixelFlowers-*.tar.gz --clobber

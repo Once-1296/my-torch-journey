@@ -4,8 +4,9 @@ Learning PyTorch from scratch, one module at a time, while building a real proje
 **[pixel_flowers](pixel_flowers/)**, a desktop app that generates pixel-art flowers for a chosen class
 (daisy, dandelion, rose, sunflower, tulip).
 
-The weekly modules are small, self-contained experiments. Each one from week 3 onward teaches a piece
-that the project needs, and is tried on easy data first before it touches the flowers.
+The weekly modules (weeks 1-5) are small, self-contained experiments, each teaching a piece the project
+needed. They're finished: all new work goes straight into `pixel_flowers/`, which now ships as a standalone
+desktop app for Linux and Windows (no Python or torch needed to run it, see its README).
 
 ## Setup
 
@@ -41,7 +42,8 @@ week_2/          FashionMNIST MLP + Tkinter "draw and classify" app, saving/load
 week_3/          CNNs, custom Datasets, transfer learning, regularization
 week_4/          autoencoders, DCGAN, conditional GAN, GAN stabilization tricks
 week_5/          diffusion: DDPM, class conditioning, classifier-free guidance, DDIM
-pixel_flowers/   the project: preprocessing, models, training, GUI (see its README)
+pixel_flowers/   the project: preprocessing, models, training, app, packaging (see its README)
+.github/         the workflow that builds and selftests the app on Linux and Windows
 data/            datasets (not in git)
 outputs/         checkpoints, training progress images (not in git)
 ```
@@ -51,7 +53,7 @@ Each module folder follows the same pattern: `model.py` (network + training loop
 
 ## Roadmap
 
-✅ = done. Each module lists what the project gets out of it.
+✅ = done. The weekly modules are complete; each one lists what the project got out of it.
 
 **Week 1–2: foundations** ✅
 - Tensors, autograd, `nn.Module`, optimizers, `DataLoader`, saving/loading `state_dict`, Tkinter app

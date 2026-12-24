@@ -1,0 +1,7 @@
+# What the packaged app needs (no torch, no OpenCV: imageops.py does the image work): the ONNX runtime,
+# numpy + Pillow and the Tk theme.
+# Pinned to the versions the app was tested with; build_app.py and the CI build use this file.
+onnxruntime==1.32.0
+numpy==2.5.5
+pillow==13.0.0
+sv-ttk==2.6.1

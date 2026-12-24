@@ -5,3 +5,9 @@ __pycache__/
 data/
 outputs/
 *.pth
+
+# exported ONNX weights for the app (export_onnx.py), shipped in releases, not in git
+pixel_flowers/weights/
+# PyInstaller output (build_app.py)
+pixel_flowers/build/
+pixel_flowers/dist/
