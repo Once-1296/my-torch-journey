@@ -152,7 +152,7 @@ nothing links to (a distro Python's Tcl drags in Graphviz's plugins and ~60 MB o
 Linux ships as `.tar.gz` because a zip loses the executable bit with Python's and some desktop unzippers.
 
 **CI** (`.github/workflows/build-app.yml`) builds and selftests on `ubuntu-22.04` (older glibc, so it runs on
-more distros; under `xvfb` so the window test runs), `windows-latest`, and `macos-14` (best effort). The ONNX
+more distros; under `xvfb` so the window test runs), `windows-latest`, and `macos-latest` (best effort). The ONNX
 weights come from a GitHub release:
 
 ```bash

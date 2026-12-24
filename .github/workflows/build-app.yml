@@ -26,10 +26,10 @@ jobs:
       fail-fast: false
       matrix:
         # ubuntu-22.04: an older glibc, so the Linux build runs on more distros.
-        # macos-14 (Apple Silicon): best effort, unsigned; a failure there doesn't fail the workflow
-        os: [ubuntu-22.04, windows-latest, macos-14]
+        # macos-latest (Apple Silicon): best effort, unsigned; a failure there doesn't fail the workflow
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'macos-14' }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     defaults:
       run:
         working-directory: pixel_flowers
