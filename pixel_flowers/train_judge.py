@@ -20,7 +20,8 @@ from torchvision.models import resnet18, ResNet18_Weights
 
 from config import JUDGE_PATH, CLASSES, NUM_CLASSES
 from quality import FlowerJudge
-from train import load_dataset, random_flip
+from data import load_dataset
+from train import random_flip
 
 EPOCHS = 8
 BATCH_SIZE = 64

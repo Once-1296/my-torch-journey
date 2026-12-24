@@ -7,7 +7,11 @@ scipy
 matplotlib
 # Background removal for pixel_flowers preprocessing
 rembg[cpu]
-# Image processing for pixel_flowers (mask, sharpen, outline, scenes)
-opencv-python-headless
 # Desktop app theme (MIT)
 sv-ttk
+# pixel_flowers v4 data: OWLv2 head detector (transformers) and CLIP zero-shot check (open_clip)
+transformers
+open_clip_torch
+# pixel_flowers app runtime + exporting to it (the packaged app only needs pixel_flowers/requirements-app.txt)
+onnx
+onnxruntime

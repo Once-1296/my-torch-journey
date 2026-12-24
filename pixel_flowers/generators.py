@@ -1,7 +1,7 @@
 """One interface for both generators, so evaluate.py and the app don't care which one they get.
 
     gen = load_generator_any(path, device)       # GAN or diffusion checkpoint (full or EMA snapshot)
-    images = gen.generate(labels, seed, quality) # [N, 3, 64, 64] in [-1, 1], noise drawn for all N at once
+    images = gen.generate(labels, seed, quality) # [N, 3, S, S] in [-1, 1] (S = 64, or 128 for the v4 GAN)
 
 `quality` is each model's own quality <-> variety knob:
     GAN:       truncation (None = off, lower = safer and less varied)
@@ -9,11 +9,10 @@
 """
 import torch
 
-from config import NOISE_DIM, NUM_CLASSES, IMAGE_SIZE
+from config import NUM_CLASSES, IMAGE_SIZE
 from diffusion import Diffusion
-from models.generator import FlowerGenerator
 from models.unet import FlowerUNet
-from sample import sample_noise
+from sample import build_generator, sample_noise
 
 
 def noise_for(seed, shape, device):
@@ -27,7 +26,7 @@ class GANFlowers:
 
     def __init__(self, ckpt, device):
         self.device = device
-        self.model = FlowerGenerator(NOISE_DIM, NUM_CLASSES).to(device)
+        self.model = build_generator(ckpt.get("arch", "v3")).to(device)
         self.model.load_state_dict(ckpt["ema"])
         self.model.eval()
 

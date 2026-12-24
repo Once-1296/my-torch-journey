@@ -15,7 +15,8 @@ from config import DIFFUSION_CHECKPOINT, DIFFUSION_PROGRESS_DIR, SNAPSHOT_DIR, C
 from diffusion import Diffusion
 from gan_tricks import EMA
 from models.unet import FlowerUNet
-from train import load_dataset, random_flip
+from data import load_dataset
+from train import random_flip
 
 BATCH_SIZE = 64
 STEPS = 40_000
@@ -31,7 +32,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     DIFFUSION_PROGRESS_DIR.mkdir(parents=True, exist_ok=True)
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
-    x, y = load_dataset(device)
+    x, y = load_dataset(device, dataset="v3")  # the GAN-vs-diffusion comparison ran on v3
     print(f"Loaded {len(x)} images: " + ", ".join(f"{c} {(y == i).sum().item()}" for i, c in enumerate(CLASSES)))
 
     diffusion = Diffusion(device)

@@ -32,10 +32,11 @@ import numpy as np
 import torch
 from scipy import linalg
 
-from config import CHECKPOINT_PATH, EVAL_CSV, CLASSES, NUM_CLASSES
+from config import EVAL_CSV, CLASSES, NUM_CLASSES
 from quality import FlowerJudge
 from generators import load_generator_any
-from train import load_dataset
+from sample import default_checkpoint
+from data import DEFAULT_DATASET, load_dataset
 from train_judge import judge_split
 
 N_PER_CLASS = 500   # 2,500 generated vs 2,701 real. FD shrinks with more samples, so keep this fixed
@@ -92,10 +93,12 @@ def print_table(title, rows):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("checkpoints", nargs="*", type=Path, default=[CHECKPOINT_PATH])
+    parser.add_argument("checkpoints", nargs="*", type=Path, default=[default_checkpoint()])
     parser.add_argument("--quality", type=float, default=None,
                         help="GAN: truncation (default off). Diffusion: guidance scale (default 5)")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--dataset", default=DEFAULT_DATASET, choices=["v3", "v4"],
+                        help="real images to compare with (default: v4 heads if preprocess/heads.py ran)")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -104,7 +107,7 @@ def main():
         raise SystemExit("evaluate.py needs the judge: run train_judge.py first")
 
     # 1. Real images: the reference numbers
-    x, y = load_dataset(device)
+    x, y = load_dataset(device, dataset=args.dataset)
     real_feats, real_probs = embed(judge, x)
     real_labels = y.cpu()
     real_spread = [mean_pairwise_distance(real_feats[real_labels == c]) for c in range(NUM_CLASSES)]
@@ -129,7 +132,7 @@ def main():
     with open(EVAL_CSV, "a", newline="") as f:
         writer = csv.writer(f)
         if new_file:
-            writer.writerow(["checkpoint", "kind", "step", "quality", "n_per_class", "seed", "acc", "variety", "fd"]
+            writer.writerow(["checkpoint", "kind", "step", "quality", "n_per_class", "seed", "dataset", "acc", "variety", "fd"]
                             + [f"{name}_{k}" for name in CLASSES for k in ("acc", "variety", "fd")])
         for path in args.checkpoints:
             start = time.time()
@@ -139,7 +142,7 @@ def main():
             feats, probs = embed(judge, images)
             rows = measure(feats, probs, labels, real_feats, real_labels, real_spread)
             print_table(f"{path.name} ({gen.kind}), step {step}, quality {quality} ({time.time() - start:.0f}s)", rows)
-            writer.writerow([path.name, gen.kind, step, quality, N_PER_CLASS, args.seed]
+            writer.writerow([path.name, gen.kind, step, quality, N_PER_CLASS, args.seed, args.dataset]
                             + [f"{rows['all'][k]:.3f}" for k in ("acc", "variety", "fd")]
                             + [f"{rows[n][k]:.3f}" for n in CLASSES for k in ("acc", "variety", "fd")])
     print(f"\nAppended to {EVAL_CSV}")

@@ -9,15 +9,25 @@ import torch
 from PIL import Image
 from torchvision.transforms.functional import to_pil_image
 
-from config import CHECKPOINT_PATH, SAMPLES_DIR, CLASSES, NUM_CLASSES, NOISE_DIM
+from config import CHECKPOINT_PATH, SAMPLES_DIR, CLASSES, NUM_CLASSES, NOISE_DIM, V4_CHECKPOINT
+from models.gan128 import Generator128
 from models.generator import FlowerGenerator
 from pixelate import pixelate
 
 
-def load_generator(device, path=CHECKPOINT_PATH):
-    """Works with the full training checkpoint and with train.py's EMA-only snapshots."""
-    gen = FlowerGenerator(NOISE_DIM, NUM_CLASSES).to(device)
-    ckpt = torch.load(path, map_location=device)
+def default_checkpoint():
+    """v4 once it's trained, else v3."""
+    return V4_CHECKPOINT if V4_CHECKPOINT.exists() else CHECKPOINT_PATH
+
+
+def build_generator(arch):
+    return {"v3": FlowerGenerator, "v4": Generator128}[arch](NOISE_DIM, NUM_CLASSES)
+
+
+def load_generator(device, path=None):
+    """Works with the full training checkpoint and with train.py's EMA-only snapshots, v3 or v4."""
+    ckpt = torch.load(path or default_checkpoint(), map_location=device)
+    gen = build_generator(ckpt.get("arch", "v3")).to(device)  # v3 checkpoints predate the "arch" key
     gen.load_state_dict(ckpt["ema"])  # the EMA weights give the best samples
     return gen.eval(), ckpt["step"]
 
