@@ -1,0 +1,3 @@
+# The documentation site (mkdocs.yml, docs/). Not needed to train or run anything.
+mkdocs==1.6.1
+mkdocs-material==9.8.3

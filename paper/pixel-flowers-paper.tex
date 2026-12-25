@@ -1,0 +1,608 @@
+% Pixel Flowers: research-style write-up of the my-torch-journey project.
+% Build:  python paper/make_figures.py  &&  cd paper && latexmk -pdf pixel-flowers-paper.tex
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+% ---------- author (change here)
+\newcommand{\AuthorName}{Once-1296}
+\newcommand{\AuthorLink}{\url{https://github.com/Once-1296/my-torch-journey}}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage[margin=0.75in,columnsep=0.25in]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,backgrounds,calc}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{titlesec}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.1ex plus .4ex}{0.6ex}
+\titlespacing*{\subsection}{0pt}{0.9ex plus .3ex}{0.4ex}
+\setlist{itemsep=1pt,topsep=2pt,parsep=0pt,leftmargin=1.2em}
+\captionsetup{font=small,labelfont=bf}
+
+\definecolor{cblue}{HTML}{2a78d6}
+\definecolor{corange}{HTML}{eb6834}
+\definecolor{caqua}{HTML}{1baf7a}
+\definecolor{cgrey}{HTML}{52514e}
+
+\tikzset{
+  blk/.style={draw=cgrey, rounded corners=2pt, align=center, font=\scriptsize, inner sep=3pt, minimum height=6mm, fill=white},
+  gblk/.style={blk, fill=cblue!10, draw=cblue!70!black},
+  dblk/.style={blk, fill=corange!10, draw=corange!70!black},
+  ablk/.style={blk, fill=caqua!12, draw=caqua!70!black},
+  arr/.style={-{Stealth[length=1.6mm]}, draw=cgrey, line width=0.5pt},
+  lbl/.style={font=\tiny, text=cgrey, align=center},
+}
+
+\title{\vspace{-1.2em}\textbf{Pixel Flowers: Data-Efficient Class-Conditional GANs\\for Procedural Pixel-Art Scene Generation}}
+\author{\AuthorName\\{\small \AuthorLink}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We describe Pixel Flowers, an end-to-end system that generates pixel-art flowers, bouquets and animated flower
+fields for five flower classes, trained on a small public dataset (tf\_flowers, 4{,}317 photographs) on a single
+6\,GB laptop GPU and deployed as a CPU-only desktop application. Three findings drive the design. First, data
+curation dominated model changes: re-building the training set at the level of individual flower heads with an
+open-vocabulary detector (OWLv2), a salient-object matting model and a CLIP consistency filter reduced the set from
+2{,}701 to 2{,}446 images yet, together with a 128\,px generator, halved the Fréchet distance (FD) in the judge's
+feature space from 54.9 to 25.5, with the largest gain on roses (151\,$\rightarrow$\,28). Second, a
+class-conditional diffusion model trained under the same data, batch and step budget as the GAN reached comparable
+classifier accuracy (90.8\% vs.\ 87.9\%) but roughly twice the FD (111.9 vs.\ 52.9), so the GAN was shipped.
+Third, at 128\,px the conditional generator ignored its latent noise until a mode-seeking regulariser was added
+(within-class variety 0.06--0.12\,$\rightarrow$\,0.46--0.54). A non-learned pixelation pipeline (Lab-space palette
+quantisation and boundary-aware ``petal lines''), a reranker that combines classifier log-likelihood with
+nearest-neighbour realism, and procedural scene composition turn generator outputs into pixel art. The generator and
+judge are exported to ONNX; the application has no PyTorch dependency, ships as $\sim$110\,MB builds for Linux,
+Windows and macOS, and is built and self-tested in continuous integration.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+
+Generative models for small, domain-specific datasets face a familiar tension: the dataset is too small for a
+discriminator not to memorise, and too noisy for a generator to learn a clean concept from. Pixel Flowers targets an
+intentionally constrained setting:
+\begin{itemize}
+  \item \textbf{Data:} 4{,}317 photographs over five classes (daisy, dandelion, rose, sunflower, tulip), many of them
+  fields, bouquets, vases, people, or mislabeled.
+  \item \textbf{Compute:} one RTX 4050 Laptop GPU (6\,GB VRAM); every training run under 2.5\,h.
+  \item \textbf{Deployment:} a desktop app for non-technical users, no GPU, deterministic per seed across OSes.
+\end{itemize}
+The output is pixel art rather than photographs, which we exploit: the generator only has to produce a smooth,
+recognisable flower \emph{head}; a deterministic pipeline quantises it into a sprite, and scenes are composed
+procedurally.
+
+\paragraph{Contributions.}
+(1)~A head-level curation pipeline (classifier audit, OWLv2 detection, matting, CLIP verification) that improves
+generation quality more than any architectural change we tried. (2)~A controlled comparison of a stabilised
+class-conditional GAN and a classifier-free-guided diffusion model under identical data and budget, with a shared
+evaluation protocol. (3)~A set of negative and diagnostic results: generator collapse with conditional BatchNorm,
+noise-ignoring at 128\,px fixed by a mode-seeking loss, a sampler clipping bug that halved diffusion accuracy, and a
+background artefact induced by augmentation. (4)~A CPU-only deployment with ONNX, cross-platform builds and
+self-tests. The project grew out of a five-week PyTorch curriculum summarised in Appendix~\ref{app:curriculum}.
+
+% =====================================================================
+\section{Related Work}
+
+\textbf{GAN stabilisation.} We build on DCGAN~\cite{radford2016dcgan} with Upsample+Conv generators to avoid
+checkerboard artefacts~\cite{odena2016deconv}, spectral normalisation~\cite{miyato2018sn}, the projection
+discriminator~\cite{miyato2018projection}, the hinge loss~\cite{lim2017geometric}, two time-scale learning
+rates~\cite{heusel2017ttur}, self-attention~\cite{zhang2019sagan}, and an exponential moving average of generator
+weights~\cite{karras2018progressive,yazici2019averaging}. BigGAN~\cite{brock2019biggan} popularised residual
+generators with conditional BatchNorm, which collapsed in our setting (\S\ref{sec:negative}).
+
+\textbf{Small-data GANs.} Differentiable augmentation (DiffAugment)~\cite{zhao2020diffaugment} applies the same
+differentiable transforms to real and generated images so the discriminator cannot memorise; we use its colour,
+translation and cutout policy. Mode-seeking GANs~\cite{mao2019msgan} regularise conditional generators to respond
+to their latent input.
+
+\textbf{Diffusion.} Our baseline follows DDPM~\cite{ho2020ddpm} with a cosine schedule~\cite{nichol2021improved},
+deterministic DDIM sampling~\cite{song2021ddim}, classifier-free guidance~\cite{ho2021cfg} and dynamic
+thresholding~\cite{saharia2022imagen}, on a U-Net~\cite{ronneberger2015unet} with GroupNorm~\cite{wu2018groupnorm}.
+
+\textbf{Evaluation and curation.} FD follows FID~\cite{heusel2017ttur} with a task-specific feature extractor (a
+fine-tuned ResNet18~\cite{he2016resnet}). Curation uses OWLv2~\cite{minderer2023owlv2},
+U$^2$-Net matting~\cite{qin2020u2net} via \texttt{rembg}, and OpenCLIP~\cite{radford2021clip,cherti2023openclip}.
+
+% =====================================================================
+\section{Data}
+\label{sec:data}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[node distance=4mm and 3.5mm]
+  \node[blk] (raw) {tf\_flowers\\4{,}317 photos};
+  \node[ablk, right=of raw] (audit) {2-fold ResNet18\\audit (conf.\,$<$\,0.5)};
+  \node[blk, right=of audit] (clean) {3{,}964\\photos};
+  \node[ablk, right=of clean] (owl) {OWLv2 heads\\$\ge$64\,px, no cluster,\\not occluded};
+  \node[blk, right=of owl] (boxes) {4{,}916\\boxes};
+  \node[ablk, right=of boxes] (rembg) {U$^2$-Net matting\\box\,+\,25\%};
+  \node[blk, right=of rembg] (cuts) {3{,}124 cuts\\+ v3 fallback};
+  \node[ablk, right=of cuts] (clip) {CLIP: ``one flower''\\vs.\ 11 negatives\\$\ge$\,0.4};
+  \node[gblk, below=7mm of clip] (out) {\textbf{2{,}446 heads}\\128\,px on black};
+  \draw[arr] (raw) -- (audit); \draw[arr] (audit) -- (clean); \draw[arr] (clean) -- (owl);
+  \draw[arr] (owl) -- (boxes); \draw[arr] (boxes) -- (rembg); \draw[arr] (rembg) -- (cuts);
+  \draw[arr] (cuts) -- (clip); \draw[arr] (clip) -- (out);
+  \node[lbl, below=1mm of audit] {$-$353 wrong-label};
+  \node[lbl, below=1mm of rembg] {$-$752 tiny, $-$1{,}008\\merged / clipped};
+  \node[lbl, left=3mm of out, text width=6.2cm, align=right] {daisy 446 $\cdot$ dandelion 656 $\cdot$ rose 393 $\cdot$
+  sunflower 507 $\cdot$ tulip 444};
+\end{tikzpicture}
+\caption{The v4 head-level curation pipeline. Green boxes are pretrained models; counts are images or detections
+surviving each stage.}
+\label{fig:pipeline}
+\end{figure*}
+
+tf\_flowers~\cite{tfflowers} contains 4{,}317 photographs of five classes. Our first two attempts trained on centre
+crops of raw photos, resized with nearest-neighbour and quantised to 16 colours \emph{before} training; the generator
+learned per-image palette noise (``a mesh of colours''). The subsequent versions keep images smooth and pixelate only
+after generation.
+
+\textbf{v3 (per photo).} A 2-fold cross-validated classifier audit flags images whose true-label confidence is below
+0.5 from a model that never trained on them (362 flags vs.\ 86 for a single-model audit); a Faster R-CNN detector
+removes photos with people, furniture or vehicles; U$^2$-Net matting cuts out the subject; cut-outs covering $<5\%$
+of the photo or more than twice as wide as tall (rows, fields) are dropped. This yields 2{,}701 images, 128\,px on
+black. However, about one third of the rose and tulip images were clusters, bouquets or vases.
+
+\textbf{v4 (per head).} Figure~\ref{fig:pipeline}: OWLv2 proposes a box for every ``a \textit{class} flower'',
+discarding boxes below 64\,px, clusters and occluded heads; matting is run on each box with a 25\% margin; and an
+OpenCLIP ViT-B/16 zero-shot test compares two ``single flower'' prompts with eleven negatives (several flowers, a
+bouquet, a vase, a petal, a stem, a person, an insect, \dots), keeping crops with score $\ge 0.4$. Shape heuristics
+(solidity, roundness) could not separate two touching roses from one, and CLIP alone was too noisy because it
+cannot count; detecting first and verifying each crop works. The result has fewer images (2{,}446) but one flower per
+image.
+
+% =====================================================================
+\section{Method}
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=2.2mm and 2.4mm]
+  % generator
+  \node[gblk] (fc) {Linear\\192$\to$8192\\BN, ReLU};
+  \node[blk, anchor=east] (z) at ($(fc.west)+(-5mm,5mm)$) {$z\!\sim\!\mathcal{N}(0,I)$, 128};
+  \node[blk, anchor=east] (y) at ($(fc.west)+(-5mm,-5mm)$) {class $y$, Emb(5,64)};
+  \node[gblk, right=of fc] (g1) {Up\\512\\8\textsuperscript{2}};
+  \node[gblk, right=of g1] (g2) {Up\\256\\16\textsuperscript{2}};
+  \node[gblk, right=of g2] (g3) {Up\\128\\32\textsuperscript{2}};
+  \node[ablk, right=of g3] (gsa) {Self-\\attn\\$\gamma_0{=}0$};
+  \node[gblk, right=of gsa] (g4) {Up\\64\\64\textsuperscript{2}};
+  \node[gblk, right=of g4] (g5) {Up\\32\\128\textsuperscript{2}};
+  \node[gblk, right=of g5] (gout) {Conv3\\$\to$3\\Tanh};
+  \node[blk, right=4mm of gout] (img) {$G(z,y)$\\$3{\times}128^2$};
+  \draw[arr] (z) -- (fc); \draw[arr] (y) -- (fc);
+  \foreach \a/\b in {fc/g1,g1/g2,g2/g3,g3/gsa,gsa/g4,g4/g5,g5/gout,gout/img} \draw[arr] (\a) -- (\b);
+  \begin{scope}[on background layer]
+    \node[draw=cblue!50, dashed, rounded corners, fit=(fc)(gout), inner sep=2.5mm, label={[font=\scriptsize\bfseries, text=cblue!70!black]above left:Generator (5.54M)}] {};
+  \end{scope}
+  % discriminator
+  \node[blk, below=12mm of y] (x) {$x$ (real or $G$)\\after DiffAugment};
+  \node[dblk, right=4mm of x] (d1) {SN-Conv4/2\\64, 64\textsuperscript{2}};
+  \node[dblk, right=of d1] (d2) {SN-Conv4/2\\128, 32\textsuperscript{2}};
+  \node[ablk, right=of d2] (dsa) {SN Self-\\attn};
+  \node[dblk, right=of dsa] (d3) {SN-Conv4/2\\256, 16\textsuperscript{2}};
+  \node[dblk, right=of d3] (d4) {SN-Conv4/2\\512, 8\textsuperscript{2}};
+  \node[dblk, right=of d4] (d5) {SN-Conv4/2\\512, 4\textsuperscript{2}};
+  \node[dblk, right=of d5] (pool) {$h{=}\!\sum_{ij}$\\512};
+  \node[dblk, right=4mm of pool, yshift=4mm] (real) {$w^\top h$};
+  \node[dblk, right=4mm of pool, yshift=-4mm] (proj) {$\langle e_y, h\rangle$};
+  \node[blk, right=4mm of $(real)!0.5!(proj)$] (score) {$D(x,y)$};
+  \foreach \a/\b in {x/d1,d1/d2,d2/dsa,dsa/d3,d3/d4,d4/d5,d5/pool,pool/real,pool/proj,real/score,proj/score} \draw[arr] (\a) -- (\b);
+  \begin{scope}[on background layer]
+    \node[draw=corange!60, dashed, rounded corners, fit=(d1)(score)(real)(proj), inner sep=2.5mm, label={[font=\scriptsize\bfseries, text=corange!70!black]below left:Projection discriminator (6.97M)}] {};
+  \end{scope}
+\end{tikzpicture}}
+\caption{v4 architecture. Up = nearest Upsample$\times$2 $\to$ Conv$3{\times}3$ $\to$ BatchNorm $\to$ ReLU;
+SN-Conv4/2 = spectrally normalised $4{\times}4$ stride-2 convolution followed by LeakyReLU(0.2). Self-attention (SAGAN-style, keys/values max-pooled to half resolution) sits at
+$32{\times}32$ in both networks with a learnable gain initialised to zero, so training starts from the v3 recipe.
+Every discriminator layer, including the class embedding $e_y$, is spectrally normalised.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Generator and discriminator}
+
+The generator (Fig.~\ref{fig:arch}) maps $z\in\mathbb{R}^{128}$ and a 64-d class embedding through a linear layer
+to $512{\times}4{\times}4$, then five blocks of nearest-neighbour upsampling, $3{\times}3$ convolution, BatchNorm and
+ReLU to $128{\times}128$, with a $\tanh$ output. A conv only sees its $3{\times}3$ neighbourhood; self-attention at
+$32{\times}32$ lets opposite petals agree, which radial symmetry and rose spirals require. The discriminator is a
+projection discriminator~\cite{miyato2018projection}:
+\begin{equation}
+D(x,y) = w^\top h(x) + \langle e_y, h(x)\rangle, \quad h(x)=\textstyle\sum_{i,j}\phi(x)_{:,i,j},
+\end{equation}
+with spectral normalisation on every layer. The v3 pair is the same design one stage shallower at 64\,px
+(3.16M\,/\,2.76M parameters).
+
+\subsection{Objective}
+
+We use the hinge loss with a mode-seeking term~\cite{mao2019msgan}. Each batch's two halves share labels, so pairs
+$(z_1,z_2)$ with the same $y$ are available:
+\begin{align}
+\mathcal{L}_D &= \mathbb{E}\,[\max(0,1-D(T(x),y))] \nonumber\\ &\quad+ \mathbb{E}\,[\max(0,1+D(T(G(z,y)),y))],\\
+\mathcal{L}_G &= -\mathbb{E}\,[D(T(G(z,y)),y)] + \lambda_{ms}\,\mathcal{L}_{ms},\\
+\mathcal{L}_{ms} &= \Big(\tfrac{\overline{|G(z_1,y)-G(z_2,y)|}}{\overline{|z_1-z_2|}} + \epsilon\Big)^{-1},
+\end{align}
+where $T$ is DiffAugment (random brightness, saturation, contrast, translation up to 1/8 and a half-size cutout,
+sampled independently per call) and $\lambda_{ms}=1$. Horizontal flips are applied to real images only: a mirrored
+flower is a valid flower, so the generator may learn it, whereas any other augmentation applied to reals alone
+``leaks'' into generated samples (\S\ref{sec:negative}).
+
+\subsection{Training details}
+
+\begin{table}[t]
+\centering\small
+\caption{Training configuration of the shipped model.}
+\label{tab:train}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Optimiser & Adam, $\beta=(0,0.9)$ \\
+Learning rates & D $4\!\times\!10^{-4}$, G $1\!\times\!10^{-4}$ (TTUR) \\
+Batch / steps & 32 / 80{,}000 (2.56M images seen) \\
+Precision & bf16 autocast forward; fp32 weights, \\
+          & optimiser state, EMA and losses \\
+EMA & decay 0.999, sampled for evaluation \\
+Snapshots & EMA every 5k steps; resumable every 2k \\
+Throughput & 9.7 it/s, $\sim$2.5\,GB VRAM, 2\,h\,15\,min \\
+Shipped & EMA snapshot at step 25{,}000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:train} lists the configuration. bf16 autocast gave a 1.75$\times$ speed-up and halved memory
+relative to fp32. The full dataset is held on the GPU as a single uint8 tensor and batches are drawn by index. A
+collapse detector logs a warning when $|D(x)-D(G(z))|<0.01$ and $\mathcal{L}_D\approx 2.000$ for 1{,}000 steps, the
+signature of the failure in \S\ref{sec:negative}.
+
+\subsection{Evaluation protocol}
+\label{sec:eval}
+
+A ResNet18 judge, ImageNet-initialised and fine-tuned on the training cut-outs with a fixed 20\% hold-out, reaches
+94.5\% held-out accuracy on the v4 heads (92.0\% on v3). For each model we generate 500 samples per class and report:
+\textbf{accuracy}, the share classified as the requested class; \textbf{variety}, the mean within-class pairwise
+distance in the judge's 512-d feature space normalised by the same quantity for real images (1.0 = as varied as the
+data); and \textbf{FD}, the Fréchet distance between Gaussian fits of generated and real features,
+\begin{equation}
+\mathrm{FD}=\lVert\mu_g-\mu_r\rVert^2+\operatorname{Tr}\!\big(\Sigma_g+\Sigma_r-2(\Sigma_g\Sigma_r)^{1/2}\big).
+\end{equation}
+Accuracy is blind to collapse (a single perfect daisy scores 100\%) and variety is blind to junk, so FD is the
+primary metric. The real-data reference is accuracy on the hold-out and FD between two random halves of the real set
+(8.9 for v3, 9.9 for v4). Because the extractor is task-specific, FD values are comparable only within this work, not
+with published FID. A judge trained on full photographs scored only 31\% on generated cut-outs, which is why a
+dedicated judge is needed.
+
+\subsection{Diffusion baseline}
+
+The comparison model is a class-conditional U-Net (11.5M parameters; resolutions 64$\to$8, channel multipliers
+(1,4,4,8) on a base of 32, ResBlocks with GroupNorm, SiLU and dropout 0.1, multi-head self-attention at 16$\times$16).
+A class embedding is added to the sinusoidal time embedding, with an extra ``no label'' index used 10\% of the time
+for classifier-free guidance. We use a cosine schedule with $T=1000$, 50-step DDIM with guidance
+$\hat\epsilon=\epsilon_\varnothing+w(\epsilon_y-\epsilon_\varnothing)$, EMA 0.9995 and Adam $2\!\times\!10^{-4}$. It was
+trained on the v3 data at 64\,px with the same batch (64) and steps (40k) as the v3 GAN, in $\sim$2.3\,h.
+
+% =====================================================================
+\section{From Samples to Pixel Art}
+\label{sec:system}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=2.4mm]
+  \node[gblk] (gen) {ONNX generator\\$N\!\times\!k$ candidates};
+  \node[ablk, below=of gen] (rank) {Rerank: $\log p(y|x)$\\+ kNN realism $-$ border};
+  \node[blk, below=of rank] (mask) {mask (border colour) $\to$\\iterated bilateral flatten};
+  \node[blk, below=of mask] (quant) {area shrink $\to$ Lab k-means\\$\to$ despeckle};
+  \node[blk, below=of quant] (lines) {petal lines $\to$ 1-px outline};
+  \node[dblk, below=of lines] (scene) {scene: single / bouquet /\\field + wind (4\,s @ 12\,fps)};
+  \node[blk, below=of scene] (out) {PNG / looping GIF};
+  \foreach \a/\b in {gen/rank,rank/mask,mask/quant,quant/lines,lines/scene,scene/out} \draw[arr] (\a) -- (\b);
+\end{tikzpicture}
+\caption{Inference in the application (CPU only, numpy + Pillow + onnxruntime).}
+\label{fig:system}
+\end{figure}
+
+\textbf{Reranking.} Each head is chosen from $k$ candidates (default 4). Classifier probability alone saturates (it
+is 99.9\% sure a yellow blob is a daisy, and most candidates tie at 1.00), so the score is
+\begin{equation}
+s(x)=\log p(y\,|\,x)+\tfrac{1}{5}\textstyle\sum_{j=1}^{5}\cos\big(f(x),f(r_j)\big)-2\,b(x),
+\end{equation}
+where $r_j$ are the five nearest real images of class $y$ in judge features $f$ and $b(x)$ is the fraction of the
+image border that is not black. Over 16 seeds $\times$ 5 classes at $k=4$, the similarity term changed 24 of 80
+picks, nearly all from a blob or fragment to a clean flower. Using the GAN's own discriminator as the ranker was
+worse: it preferred textured blobs.
+
+\textbf{Pixelation.} The head is masked using the border colour as background, flattened with an iterated bilateral
+filter~\cite{tomasi1998bilateral} (texture merges, petal boundaries stay), sharpened, area-downsampled over flower
+pixels only, quantised with k-means in CIELAB, and despeckled. \emph{Petal lines} darken the darker of two
+neighbouring pixels whose Lab distance exceeds a threshold, drawing rose spirals, tulip overlaps and daisy centres.
+A first version based on image gradients traced the generator's texture noise; measuring differences after
+flattening and quantisation draws only region boundaries.
+
+\textbf{Scenes.} The generator only knows heads, so scenes are composed. A field places 30 unique heads
+$\sim$150--250 times in perspective (2--20\,px with depth), spaced by size, in species patches from smooth value
+noise, with atmospheric haze, per-row grass occluding stems behind, and a wind gust sweeping across in a seamless
+4\,s loop ($\sim$4\,ms per frame). A bouquet uses two tiers, foliage, filler and one of several procedurally drawn
+wraps.
+
+\textbf{Deployment.} Generator and judge are exported to ONNX (opset 17) and validated against PyTorch (maximum
+absolute difference $\sim\!10^{-5}$). Noise is drawn with numpy and inference uses only the CPU execution provider,
+so a seed reproduces the same picture on every OS. Replacing PyTorch+CUDA ($\sim$4\,GB bundled) with onnxruntime and
+OpenCV ($\sim$170\,MB) with a small numpy/Pillow module gives $\sim$110\,MB PyInstaller builds. CI builds Linux
+(Ubuntu 22.04, under Xvfb), Windows and macOS, and runs a self-test of every scene, a GIF export and a themed window
+on each built executable before publishing; the window test was added after a build passed everything else but
+displayed an empty window because a lazily imported Pillow--Tk bridge was not bundled.
+
+% =====================================================================
+\section{Experiments}
+
+\subsection{GAN vs.\ diffusion}
+
+\begin{table}[t]
+\centering\small
+\caption{v3 data, 64\,px, 40k-step budget, 500 samples/class. $w$: guidance; $t$: truncation.}
+\label{tab:gvd}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Model & Acc.\,(\%) & Variety & FD\,$\downarrow$ \\
+\midrule
+Real images (reference) & 92.0 & 1.00 & 8.9 \\
+\midrule
+\textbf{GAN v3, 40k} & 87.9 & 0.99 & \textbf{52.9} \\
+GAN v3, $t=0.7$ & 96.2 & 0.68 & 77.5 \\
+GAN v3 retrain, best (25k) & 90.9 & 0.94 & 52.1 \\
+GAN v3 retrain, 40k & 86.4 & 0.97 & 65.4 \\
+\midrule
+Diffusion 30k, $w=3$ & 75.2 & 1.05 & 126.2 \\
+\textbf{Diffusion 30k, $w=5$} & 90.8 & 0.97 & \textbf{111.9} \\
+Diffusion 30k, $w=7$ & 95.0 & 0.90 & 129.3 \\
+Diffusion 40k, $w=5$ & 87.8 & 0.99 & 114.7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/gan_vs_diffusion.pdf}
+\caption{FD per configuration (Table~\ref{tab:gvd}). The dashed line is the real-vs-real floor.}
+\label{fig:gvd}
+\end{figure}
+
+Table~\ref{tab:gvd} and Fig.~\ref{fig:gvd}. Diffusion matches the GAN on accuracy and variety but its FD is about
+twice as high: the judge recognises its flowers, yet their feature distribution is further from the data. Guidance
+beyond 5 behaves like truncation (accuracy up, variety and FD worse). The 30k snapshot beats 40k at every guidance
+value, suggesting overfitting of 2.7k images by 40k. Per class, diffusion was better on daisies (FD 103 vs.\ 110) and
+far worse on sunflowers (243 vs.\ 73). A from-scratch GAN retrain bounds run-to-run noise at $\sim$2 accuracy points
+and $\sim$10 FD; the $\sim$60 FD gap is well outside it.
+
+\textbf{A sampler bug.} The first diffusion evaluation clipped the predicted $x_0$ per pixel to $[-1,1]$ and scored
+59\% / FD 152, with neon green, yellow and magenta flowers whose colour followed the noise rather than the class. At
+the first DDIM step $1/\sqrt{\bar\alpha_t}\approx316$, so small $\epsilon$ errors saturate each channel. Dynamic
+thresholding~\cite{saharia2022imagen}, which rescales each image, fixed it without retraining. A comparison of
+model families can hinge on such sampler details.
+
+\subsection{v3 vs.\ v4}
+
+\begin{table*}[t]
+\centering\small
+\caption{Measured on the v4 heads with the v4 judge (500 samples/class). Per-class columns are FD. Values in
+parentheses: evaluation seed 1.}
+\label{tab:v4}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+Model & Acc.\,(\%) & Variety & FD\,$\downarrow$ & daisy & dandelion & rose & sunflower & tulip \\
+\midrule
+Real images & 94.5 & 1.00 & 9.9 & & & & & \\
+v3 GAN (64\,px), 40k & 83.7 & 1.09 & 54.9 & 110 & 34 & 151 & 113 & 164 \\
+v4 GAN, 10k & 89.2 & 0.98 & 60.4 & 74 & 34 & 29 & 140 & 144 \\
+v4 GAN, 20k & 90.8 & 1.05 & 30.1 & 58 & 31 & 31 & 83 & 60 \\
+\textbf{v4 GAN, 25k (shipped)} & \textbf{93.3} & 1.05 & \textbf{25.5} (24.6) & 50 & 25 & 28 & 61 & 52 \\
+v4 GAN, 30k--50k & 87--89 & 1.06--1.13 & 31--37 & & & & & \\
+v4 GAN, 55k & 88.5 & 1.12 & 28.2 (27.7) & & & & 96 & \\
+v4 GAN, 80k & 91.4 & 1.08 & 30.8 (32.0) & 58 & 55 & 42 & 75 & 78 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/per_class_fd.pdf}
+\caption{Per-class FD on the v4 heads: every class improves; roses most (151$\to$28).}
+\label{fig:perclass}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.86\linewidth]{figures/fd_over_training.pdf}
+\caption{EMA snapshots along training. Each version is scored against its own data and judge, so compare shapes,
+not heights (Table~\ref{tab:v4} is the like-for-like comparison).}
+\label{fig:fdsteps}
+\end{figure*}
+
+Table~\ref{tab:v4}, Fig.~\ref{fig:perclass}. With head-level data and the deeper generator, FD halves and every
+class improves; roses, the worst class under v3 because a third of its training set was clusters, become one of the
+best. Accuracy (93.3\%) approaches the real-image ceiling (94.5\%). Fig.~\ref{fig:fdsteps} shows the best snapshot
+at 25k, followed by a plateau at FD 28--37.
+
+\subsection{Training dynamics}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/d_gap.pdf}
+\caption{Discriminator logit gap between real and generated batches over the v4 run (light: every 100 steps; dark:
+20-point moving average).}
+\label{fig:dgap}
+\end{figure}
+
+The real--fake logit gap (Fig.~\ref{fig:dgap}) rises steadily from below 1 before 25k to about 1.7 by 70k while FD
+stops improving, consistent with the discriminator beginning to memorise 2{,}446 images despite DiffAugment. This is
+why snapshots, not the last step, are evaluated and shipped. Sunflowers fluctuate most after 25k (FD 61--146).
+
+\subsection{Negative and diagnostic results}
+\label{sec:negative}
+
+\textbf{Conditional BatchNorm collapses.} A BigGAN-style generator (residual blocks, conditional BatchNorm fed by
+noise and label) collapsed in three 600--3{,}000-step pilots: $D(x)=D(G(z))$ to three decimals, $\mathcal{L}_D$
+exactly 2.0, and one blob per class regardless of $z$, with either a residual or a plain discriminator, in fp32 or
+bf16. The same discriminator alone separated real from fake within 100 steps, and the plain generator trained
+healthily with it, isolating the generator. We did not test label-only CBN with a lower discriminator learning rate.
+
+\textbf{Noise ignoring at 128\,px.} The plain 128\,px generator largely ignored $z$: within-class variety across noise
+was 0.06--0.12 at 1--2k steps, versus 0.29 for the 64\,px v3 generator; removing self-attention did not help. Adding
+$\mathcal{L}_{ms}$ raised it to 0.46--0.54 with a healthy discriminator gap, and the 3k-step grid already showed
+radial daisies, spiky sunflowers, tulip cups and rose spirals.
+
+\textbf{Augmenting only real images leaks.} In a controlled FashionMNIST experiment (1{,}000 images), applying
+DiffAugment to real images only dropped judge accuracy from 86\% to 30\%: the generator produced grey backgrounds,
+shifted items and cut-out holes. With 100 images per class, BCE ended with a train--unseen discriminator gap of
+$+6.7$ logits and complete mode collapse (identical samples per class, still $\sim$80\% judge accuracy), versus
+$+0.05$ with hinge + spectral norm + DiffAugment + EMA (86.3\%). At 6{,}000 images per class the tricks stop being
+necessary (BCE 87.8\%, gap $+0.14$).
+
+\textbf{Truncation.} Redrawing $|z_i|>0.7$ raised v3 accuracy from 87.9\% to 96.2\% but cut variety by a third and
+worsened FD (52.9$\to$77.5).
+
+\textbf{Grey-square artefact.} 14--20\% of raw v4 samples sit on a flat grey or white square, never present in the
+data (visible in Fig.~\ref{fig:samples}). We attribute it to DiffAugment's brightness jitter, which removes background
+darkness as a discriminative cue, combined with the mode-seeking term rewarding any inter-sample difference. The
+border term in the reranker removes it in practice (0 of 100 picks at $k=4$).
+
+\subsection{Qualitative results and cost}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/v4_grid_25k.png}
+\caption{Raw EMA samples of the shipped generator (row = class, column = fixed noise), before reranking and
+pixelation. Two columns show the grey-square artefact.}
+\label{fig:samples}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\begin{subfigure}[b]{0.39\linewidth}\includegraphics[width=\linewidth]{figures/app_field.png}\caption{Mixed field, meadow.}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.39\linewidth}\includegraphics[width=\linewidth]{figures/app_field_sunflower.png}\caption{Sunflower field, sunset.}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.205\linewidth}\includegraphics[width=\linewidth]{figures/app_bouquet.png}\caption{Bouquet.}\end{subfigure}\\[2mm]
+\begin{subfigure}[b]{0.6\linewidth}\includegraphics[width=\linewidth]{figures/app_singles.png}\caption{Single flowers (32\,px grid): daisy, dandelion, rose, sunflower, tulip.}\end{subfigure}
+\caption{Application output for fixed seeds, best-of-4, default style. Scenes are rendered at art resolution and
+upscaled with nearest-neighbour.}
+\label{fig:app}
+\end{figure*}
+
+\begin{table}[t]
+\centering\small
+\caption{Deployment cost (CPU: 16-thread laptop).}
+\label{tab:cost}
+\begin{tabular}{@{}lr@{}}
+\toprule
+Generator ONNX / judge ONNX & 22\,MB / 45\,MB \\
+Build archive (Linux / Windows / macOS) & 113 / 112 / 107\,MB \\
+144 heads: generate / judge & 0.8\,s / 1.1\,s \\
+One flower, best-of-4 & 0.16\,s \\
+Wind frame (field) & $\sim$4\,ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figure~\ref{fig:app} shows application output and Table~\ref{tab:cost} its cost. The judge accounts for two thirds of
+the weights, an obvious target for distillation.
+
+% =====================================================================
+\section{Limitations}
+
+\begin{itemize}
+  \item FD uses a task-specific extractor; results are not comparable to published FID and the judge saturates.
+  \item The diffusion baseline is small (64\,px, 11.5M parameters, 40k steps); a larger model at 128\,px may close the
+  gap, and would then need a nearest-neighbour copying check.
+  \item The discriminator still memorises after $\sim$25k steps; the shipped model is an early snapshot.
+  \item Only five classes; stems, foliage and scene layout are procedural, not learned.
+  \item Fine structure vanishes for heads of a few pixels (far rows of a field, 16\,px grids).
+  \item Windows and macOS builds are verified only by CI self-tests; builds are unsigned.
+  \item All runs are single-seed on one GPU; we estimate noise from one retrain and one re-evaluation.
+\end{itemize}
+
+% =====================================================================
+\section{Conclusion}
+
+On a 2.4k-image, five-class dataset and a laptop GPU, a carefully stabilised class-conditional GAN (spectral-norm
+projection discriminator, hinge loss, TTUR, DiffAugment, EMA, self-attention and a mode-seeking term) outperformed a
+classifier-free-guided diffusion model trained under the same budget by a factor of two in FD, and was cheap enough to
+ship on CPUs. The largest single improvement came from data: curating one flower head per image halved FD and fixed
+the worst class. Measuring every change with a fixed protocol (accuracy, variety and FD against a real-data floor) and
+keeping snapshots exposed both the gains and the failures, including a sampler bug that would otherwise have decided
+the model comparison. Future work: a distilled or 128\,px judge, label-only conditional normalisation, more classes
+through the same head pipeline, and a larger diffusion model with a copying check.
+
+\paragraph{Acknowledgements and licences.} Training data: tf\_flowers (CC BY 4.0, The TensorFlow Team). Background
+art: CC0. Code: \AuthorLink.
+
+% =====================================================================
+\begin{thebibliography}{99}\small\setlength{\itemsep}{0pt}
+\bibitem{brock2019biggan} A.~Brock, J.~Donahue, K.~Simonyan. Large scale GAN training for high fidelity natural image synthesis. \emph{ICLR}, 2019.
+\bibitem{cherti2023openclip} M.~Cherti et al. Reproducible scaling laws for contrastive language-image learning. \emph{CVPR}, 2023.
+\bibitem{he2016resnet} K.~He, X.~Zhang, S.~Ren, J.~Sun. Deep residual learning for image recognition. \emph{CVPR}, 2016.
+\bibitem{heusel2017ttur} M.~Heusel, H.~Ramsauer, T.~Unterthiner, B.~Nessler, S.~Hochreiter. GANs trained by a two time-scale update rule converge to a local Nash equilibrium. \emph{NeurIPS}, 2017.
+\bibitem{ho2020ddpm} J.~Ho, A.~Jain, P.~Abbeel. Denoising diffusion probabilistic models. \emph{NeurIPS}, 2020.
+\bibitem{ho2021cfg} J.~Ho, T.~Salimans. Classifier-free diffusion guidance. \emph{NeurIPS Workshop on Deep Generative Models}, 2021.
+\bibitem{karras2018progressive} T.~Karras, T.~Aila, S.~Laine, J.~Lehtinen. Progressive growing of GANs for improved quality, stability, and variation. \emph{ICLR}, 2018.
+\bibitem{lim2017geometric} J.~H.~Lim, J.~C.~Ye. Geometric GAN. \emph{arXiv:1705.02894}, 2017.
+\bibitem{mao2019msgan} Q.~Mao, H.-Y.~Lee, H.-Y.~Tseng, S.~Ma, M.-H.~Yang. Mode seeking generative adversarial networks for diverse image synthesis. \emph{CVPR}, 2019.
+\bibitem{minderer2023owlv2} M.~Minderer, A.~Gritsenko, N.~Houlsby. Scaling open-vocabulary object detection. \emph{NeurIPS}, 2023.
+\bibitem{miyato2018projection} T.~Miyato, M.~Koyama. cGANs with projection discriminator. \emph{ICLR}, 2018.
+\bibitem{miyato2018sn} T.~Miyato, T.~Kataoka, M.~Koyama, Y.~Yoshida. Spectral normalization for generative adversarial networks. \emph{ICLR}, 2018.
+\bibitem{nichol2021improved} A.~Nichol, P.~Dhariwal. Improved denoising diffusion probabilistic models. \emph{ICML}, 2021.
+\bibitem{odena2016deconv} A.~Odena, V.~Dumoulin, C.~Olah. Deconvolution and checkerboard artifacts. \emph{Distill}, 2016.
+\bibitem{qin2020u2net} X.~Qin, Z.~Zhang, C.~Huang, M.~Dehghan, O.~R.~Zaiane, M.~Jagersand. U$^2$-Net: going deeper with nested U-structure for salient object detection. \emph{Pattern Recognition}, 106, 2020.
+\bibitem{radford2016dcgan} A.~Radford, L.~Metz, S.~Chintala. Unsupervised representation learning with deep convolutional generative adversarial networks. \emph{ICLR}, 2016.
+\bibitem{radford2021clip} A.~Radford et al. Learning transferable visual models from natural language supervision. \emph{ICML}, 2021.
+\bibitem{ronneberger2015unet} O.~Ronneberger, P.~Fischer, T.~Brox. U-Net: convolutional networks for biomedical image segmentation. \emph{MICCAI}, 2015.
+\bibitem{saharia2022imagen} C.~Saharia et al. Photorealistic text-to-image diffusion models with deep language understanding. \emph{NeurIPS}, 2022.
+\bibitem{song2021ddim} J.~Song, C.~Meng, S.~Ermon. Denoising diffusion implicit models. \emph{ICLR}, 2021.
+\bibitem{tfflowers} The TensorFlow Team. Flowers. \url{http://download.tensorflow.org/example_images/flower_photos.tgz}, 2019.
+\bibitem{tomasi1998bilateral} C.~Tomasi, R.~Manduchi. Bilateral filtering for gray and color images. \emph{ICCV}, 1998.
+\bibitem{wu2018groupnorm} Y.~Wu, K.~He. Group normalization. \emph{ECCV}, 2018.
+\bibitem{yazici2019averaging} Y.~Yaz{\i}c{\i}, C.-S.~Foo, S.~Winkler, K.-H.~Yap, G.~Piliouras, V.~Chandrasekhar. The unusual effectiveness of averaging in GAN training. \emph{ICLR}, 2019.
+\bibitem{zhang2019sagan} H.~Zhang, I.~Goodfellow, D.~Metaxas, A.~Odena. Self-attention generative adversarial networks. \emph{ICML}, 2019.
+\bibitem{zhao2020diffaugment} S.~Zhao, Z.~Liu, J.~Lin, J.-Y.~Zhu, S.~Han. Differentiable augmentation for data-efficient GAN training. \emph{NeurIPS}, 2020.
+\end{thebibliography}
+
+% =====================================================================
+\appendix
+\onecolumn
+\section{Curriculum: Weeks 1--5}
+\label{app:curriculum}
+
+Pixel Flowers was built alongside a five-week PyTorch curriculum. Each module is a small, controlled experiment
+whose findings were verified by reruns; the ones that shaped the system are listed below.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.3cm}>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{9.6cm}@{}}
+\toprule
+Week & Topic & Key measured finding $\to$ use in the project \\
+\midrule
+1 & Tensors, autograd, \texttt{nn.Module}, \texttt{DataLoader}, MLP & Manual gradient descent recovers $y=3x+2$; the canonical training loop used everywhere. \\
+2 & \texttt{state\_dict} save/load, Tkinter draw-and-classify app & Load weights once at start-up, \texttt{eval()} for inference; the app skeleton. \\
+3.2 & Custom \texttt{Dataset}, augmentation, split & 8 loader workers optimal on 8 physical cores; hue jitter is label-breaking; global pooling uses 7$\times$ fewer parameters. \\
+3.3 & Transfer learning, audit & Pretraining worth $\sim$26 points (93\% vs.\ 66.5\%); 2-fold audit flags 362 vs.\ 86 images $\to$ the curation's first stage. \\
+3.4 & BN, Dropout, curves & BN alone overfits (gap 13.6), augmentation closes it; a shared seed caused a spike in every variant; forgetting \texttt{eval()} drops accuracy 69\%$\to$24--32\%. \\
+4.1 & Convolutional autoencoder & Bigger latent reconstructs better (MSE 0.085$\to$0.012) but decodes random codes worse; Upsample+Conv decoder. \\
+4.2 & DCGAN & Non-detached D step crashes; 5 G steps per D step causes mode collapse; a known-good loop. \\
+4.3 & Conditional GAN & Shuffled real labels make the conditioning useless; per-class judge ceilings (Shirt 68\%). \\
+4.4 & Small-data GAN tricks & DiffAugment stops memorisation (gap $+6.7\to+0.05$); real-only augmentation leaks (86\%$\to$30\%) $\to$ every v3/v4 training trick. \\
+5.1 & DDPM, U-Net & Linear schedule wastes $\sim$60\% of steps (cosine adopted); skips matter (loss 0.0206 vs.\ 0.0288); sampling $\sim$1000$\times$ slower than a GAN. \\
+5.2 & CFG, DDIM & Guidance $w{=}2$--3 is the accuracy/variety knee; DDIM deterministic per seed; no copying at 1k images $\to$ the diffusion baseline. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

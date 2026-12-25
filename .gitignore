@@ -11,3 +11,12 @@ pixel_flowers/weights/
 # PyInstaller output (build_app.py)
 pixel_flowers/build/
 pixel_flowers/dist/
+
+# docs site build output (mkdocs build) and LaTeX intermediates (the paper PDF itself is committed)
+site/
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz

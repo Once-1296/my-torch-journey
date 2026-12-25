@@ -8,6 +8,12 @@ The weekly modules (weeks 1-5) are small, self-contained experiments, each teach
 needed. They're finished: all new work goes straight into `pixel_flowers/`, which now ships as a standalone
 desktop app for Linux and Windows (no Python or torch needed to run it, see its README).
 
+- **Docs site:** [once-1296.github.io/my-torch-journey](https://once-1296.github.io/my-torch-journey/): features,
+  architecture, results, known limitations, and every weekly module (source in `docs/`, `mkdocs serve` to preview)
+- **Paper:** [`paper/pixel-flowers-paper.pdf`](paper/pixel-flowers-paper.pdf): architecture, diagrams, results and
+  conclusions (LaTeX source and figure script in `paper/`)
+- **Resume snippet:** [`RESUME.md`](RESUME.md)
+
 ## Setup
 
 Tested with Python 3.12 on Arch Linux, RTX 4050 Laptop (6 GB VRAM), 32 GB RAM.
@@ -43,7 +49,9 @@ week_3/          CNNs, custom Datasets, transfer learning, regularization
 week_4/          autoencoders, DCGAN, conditional GAN, GAN stabilization tricks
 week_5/          diffusion: DDPM, class conditioning, classifier-free guidance, DDIM
 pixel_flowers/   the project: preprocessing, models, training, app, packaging (see its README)
-.github/         the workflow that builds and selftests the app on Linux and Windows
+.github/         workflows: build + selftest the app (Linux, Windows, macOS), publish the docs site
+docs/, mkdocs.yml the documentation site (MkDocs Material, deployed to GitHub Pages)
+paper/           the research-style write-up: LaTeX source, figures, make_figures.py, the PDF
 data/            datasets (not in git)
 outputs/         checkpoints, training progress images (not in git)
 ```
