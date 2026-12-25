@@ -57,6 +57,12 @@ a nearest-training-image check for memorisation.
 | 5 | 99.8% | 0.22 |
 | 8 | 99.9% | 0.23 |
 
+<figure markdown>
+![Samples at guidance w = 3, one row per class](../assets/img/w5m2_guidance_w3.png){ width="340" }
+<figcaption>Guidance w = 3 (row = class, DDIM 50 steps): every row is clearly its class, and items within a row
+still differ in pattern, shade and shape.</figcaption>
+</figure>
+
 - **Which w to ship:** 2-3. Almost all of the variety drop happens between 0 and 2; above 3 items turn
   stereotypical (bright white sneakers). The same shape as truncation in the GAN, which made guidance the model
   for the app's "quality ↔ variety" idea.
