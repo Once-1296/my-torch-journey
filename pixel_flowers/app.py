@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import tkinter as tk
+import traceback
 from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox, ttk
 
@@ -266,7 +267,11 @@ class PixelFlowersApp:
                 if error is not None:
                     self.status.config(text=f"{kind} failed: {error}")
                     continue
-                done(result, seconds)
+                try:
+                    done(result, seconds)
+                except Exception as e:  # keep polling: an uncaught error here would stop every later job
+                    traceback.print_exc()
+                    self.status.config(text=f"{kind} failed: {e}")
         except queue.Empty:
             pass
         self.root.after(50, self.poll)
@@ -290,9 +295,9 @@ class PixelFlowersApp:
         key, bank = result
         self.job_ids["restyle"] += 1  # a pending re-flatten was for the old flowers
         self.heads, self.heads_key, self.bank = bank.heads, key, bank
+        self.relayout()  # before restyle(): it renders, and the old layout may use more heads than this bank has
         if self.style() != bank.style:  # a slider moved while generating
             self.restyle()
-        self.relayout()
         n = len(bank.heads)
         self.status.config(text=f"{n} flower{'s' * (n > 1)} generated in {seconds:.2f}s · seed {key[2]}")
 
@@ -450,7 +455,6 @@ def selftest():
     """python app.py --selftest: every scene, a wind loop and a GIF, without opening a window. Used by
     build_app.py on the built executable (that's how CI knows the Windows/Linux build actually runs).
     Exit code 0 = fine."""
-    import traceback
     # A windowed Windows build has no stdout, and an uncaught exception there opens a message box that
     # would hang CI: log to a file (build_app.py prints it) and always exit with a code instead.
     log = sys.stdout if sys.stdout is not None else open(SELFTEST_LOG, "w")
